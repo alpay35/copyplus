@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.0)'
+        description: 'Release tag (e.g. v2.0.0)'
         required: true
-        default: 'v1.0.0'
+        default: 'v2.0.0'
 
 permissions:
   contents: write
@@ -20,26 +20,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Configure CMake (Windows x64)
-        run: cmake -B build -A x64
+      - name: Configure CMake (Windows x64 GUI + CLI)
+        run: cmake -B build -A x64 -DBUILD_GUI=ON
 
       - name: Build Release (Windows x64)
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel
 
       - name: Smoke Test (Windows x64)
         shell: pwsh
         run: |
           .\build\Release\copy-commando.exe --version
+          if (!(Test-Path .\build\Release\copy-commando-gui.exe)) { exit 1 }
           New-Item -ItemType Directory -Force -Path test_src | Out-Null
-          "copy-commando windows x64 test" | Out-File -Encoding utf8 test_src\hello.txt
-          .\build\Release\copy-commando.exe --mode async --verify test_src test_dst
+          "copy-commando windows x64 v2 test" | Out-File -Encoding utf8 test_src\hello.txt
+          .\build\Release\copy-commando.exe --mode async --verify sha256 test_src test_dst
           if ((Get-Content test_src\hello.txt) -ne (Get-Content test_dst\hello.txt)) { exit 1 }
 
       - name: Package Windows x64
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path build\Release\copy-commando.exe,LICENSE,README.md -DestinationPath dist\copy-commando-windows-x64.zip
+          Compress-Archive -Path build\Release\copy-commando-gui.exe,build\Release\copy-commando.exe,LICENSE,README.md -DestinationPath dist\copy-commando-windows-x64.zip
 
       - uses: actions/upload-artifact@v4
         with:
@@ -51,41 +52,57 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build macOS arm64
+      - name: Build macOS arm64 (GUI + CLI)
         run: |
-          cmake -B build-arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
-          cmake --build build-arm64 --config Release
+          cmake -B build-arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DBUILD_GUI=ON
+          cmake --build build-arm64 --config Release --parallel
 
-      - name: Build macOS x64
+      - name: Build macOS x64 (GUI + CLI)
         run: |
-          cmake -B build-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64
-          cmake --build build-x64 --config Release
+          cmake -B build-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DBUILD_GUI=ON
+          cmake --build build-x64 --config Release --parallel
 
-      - name: Create macOS Universal Binary
+      - name: Create macOS Universal Binaries
         run: |
           mkdir -p build-universal
           lipo -create build-arm64/copy-commando build-x64/copy-commando -output build-universal/copy-commando
-          file build-arm64/copy-commando build-x64/copy-commando build-universal/copy-commando
+          lipo -create build-arm64/copy-commando-gui build-x64/copy-commando-gui -output build-universal/copy-commando-gui
+          file build-universal/copy-commando build-universal/copy-commando-gui
 
       - name: Smoke Test (macOS)
         run: |
           ./build-arm64/copy-commando --version
           mkdir -p test_src
-          echo "copy-commando macos test" > test_src/hello.txt
-          ./build-arm64/copy-commando --mode async --verify test_src test_dst
+          echo "copy-commando macos v2 test" > test_src/hello.txt
+          ./build-arm64/copy-commando --mode async --verify sha256 test_src test_dst
           diff -r test_src test_dst
 
-      - name: Package macOS Archives
+      - name: Package macOS .app Bundles & CLI
         run: |
           mkdir -p dist
-          tar -czf dist/copy-commando-macos-arm64.tar.gz -C build-arm64 copy-commando -C "$GITHUB_WORKSPACE" LICENSE README.md
-          tar -czf dist/copy-commando-macos-x64.tar.gz -C build-x64 copy-commando -C "$GITHUB_WORKSPACE" LICENSE README.md
-          tar -czf dist/copy-commando-macos-universal.tar.gz -C build-universal copy-commando -C "$GITHUB_WORKSPACE" LICENSE README.md
+          package_arch() {
+            ARCH="$1"
+            BINDIR="$2"
+            STAGE="stage-$ARCH"
+            rm -rf "$STAGE"
+            mkdir -p "$STAGE/Copy Commando.app/Contents/MacOS"
+            cp "$BINDIR/copy-commando-gui" "$STAGE/Copy Commando.app/Contents/MacOS/Copy Commando"
+            cp assets/Info.plist "$STAGE/Copy Commando.app/Contents/Info.plist"
+            chmod +x "$STAGE/Copy Commando.app/Contents/MacOS/Copy Commando"
+            codesign --force --deep --sign - "$STAGE/Copy Commando.app"
+            cp "$BINDIR/copy-commando" "$STAGE/copy-commando"
+            cp LICENSE README.md "$STAGE/"
+            (cd "$STAGE" && zip -r "../dist/copy-commando-macos-$ARCH.zip" "Copy Commando.app" copy-commando LICENSE README.md)
+          }
+
+          package_arch arm64 build-arm64
+          package_arch x64 build-x64
+          package_arch universal build-universal
 
       - uses: actions/upload-artifact@v4
         with:
           name: copy-commando-macos
-          path: dist/copy-commando-macos-*.tar.gz
+          path: dist/copy-commando-macos-*.zip
 
   release:
     needs: [build-windows-x64, build-macos]
@@ -116,11 +133,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ steps.tag.outputs.value }}"
+          NOTES=$(cat <<'EOF'
+          ## Copy Commando — TeraCopy-Style Desktop UI + CLI
+
+          ### Included Binaries
+          - **Windows x64 (`copy-commando-windows-x64.zip`)**: `copy-commando-gui.exe` (Desktop UI) + `copy-commando.exe` (CLI)
+          - **macOS (`copy-commando-macos-{arm64,x64,universal}.zip`)**: `Copy Commando.app` (Desktop UI) + `copy-commando` (CLI)
+
+          ### Highlights
+          - TeraCopy-style native desktop UI (Dark/Light theme, Compact/Expanded views)
+          - Drag & Drop files/folders + native macOS/Windows file & folder pickers
+          - Copy & Move modes with Pause / Resume / Cancel and Retry Failed
+          - Automatic Sync/Async physical disk detection
+          - Read-back integrity verification with **CRC32** (slicing-by-16) and **SHA-256**
+          - Collision policies: Overwrite, Overwrite if Newer, Skip, Rename
+          - Live throughput speed graph (MB/s), ETA, dual progress bars, filterable/searchable file queue, and CSV/TXT report export
+          EOF
+          )
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$TAG" artifacts/* --clobber --repo "${{ github.repository }}"
           else
             gh release create "$TAG" artifacts/* \
               --repo "${{ github.repository }}" \
               --title "copy-commando $TAG" \
-              --notes "Cross-platform C++17 release of copy-commando for Windows x64 and macOS (arm64, x64, universal)."
+              --notes "$NOTES"
           fi

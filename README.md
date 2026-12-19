@@ -1,38 +1,50 @@
 # copy-commando
 
-Fast, cross-platform C++17 file copy utility (ported from the original Windows/WTL9 TeraCopy alternative by Manuel Saraiva).
+Fast, cross-platform **TeraCopy-style Desktop UI & CLI** file transfer utility written in C++17 (modernized and ported from the original 2016 Windows/WTL9 project by Manuel Saraiva).
 
 ## Features
-- **Automatic sync/async copy decision** based on whether source and destination reside on the same physical disk/device (`--mode auto|sync|async`).
-- **Slicing-by-16 CRC32 verification** (`--verify`) with read-back integrity check.
-- **Metadata & timestamp preservation** (modification/access times, permissions on macOS/POSIX, Windows attributes & `\\?\` long paths >260 chars).
-- **Collision handling** (`--on-exist overwrite|skip|rename`).
-- **Preallocation** on supported filesystems to reduce fragmentation.
+- **TeraCopy-Style Desktop UI** (`copy-commando-gui.exe` on Windows / `Copy Commando.app` on macOS):
+  - **Drag & Drop** files and folders directly onto the window
+  - **Native OS File & Folder Pickers** (macOS `NSOpenPanel`, Windows `IFileDialog`)
+  - **Dual Progress Bars** (current file + total transfer) and **Live Speed Graph (MB/s)** with ETA
+  - **Pause / Resume / Cancel** live transfer controls
+  - **Retry Failed** button to re-run only failed/mismatched/canceled items
+  - **Filterable & Searchable File Queue Table** (All / Active / Done / Failed / Skipped) + **Compact / Expanded** view toggle
+  - **Dark & Light Themes**
+  - **Export Transfer Log** to `.csv` or `.txt`
+- **High-Performance Copy Engine**:
+  - **Copy & Move** modes (Move deletes source only after successful copy & optional hash verification)
+  - **Automatic Sync/Async Decision** based on physical disk/volume detection (`Auto` / `Sync` / `Async`)
+  - **Integrity Verification**: Slicing-by-16 **CRC32** and cryptographic **SHA-256** read-back verification
+  - **Collision Policies**: `Overwrite`, `Overwrite if Newer`, `Skip`, `Rename`
+  - **Metadata & Timestamp Preservation**, Windows `\\?\` long path (>260 chars) support, and filesystem preallocation
 
-## Usage
+## CLI Usage
 
 ```bash
-copy-commando [options] <source> <destination>
+copy-commando [options] <source...> <destination>
 ```
 
 ### Options
+- `-M, --move` — Move files instead of copying
 - `-m, --mode <auto|sync|async>` — Copy mode (default: `auto`)
-- `-v, --verify` — Verify copied files using CRC32
-- `-e, --on-exist <overwrite|skip|rename>` — Collision policy (default: `overwrite`)
+- `-v, --verify [crc32|sha256]` — Verify copied files (default: `crc32`)
+- `-e, --on-exist <overwrite|newer|skip|rename>` — Collision policy (default: `overwrite`)
 - `-b, --buffer <KB>` — Read/write buffer size in KB (default: `64`)
+- `-r, --report <path>` — Export transfer report (`.csv` or `.txt`)
 - `-q, --quiet` — Suppress progress output
-- `-h, --help` — Show help message
-- `--version` — Show version information
 
 ## Building from Source
 
 ```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_GUI=ON
+cmake --build build --config Release --parallel
 ```
 
 ## Releases
-Prebuilt binaries for **Windows x64** and **macOS (arm64, x64, universal)** are automatically built via GitHub Actions and published under [GitHub Releases](https://github.com/alpay35/copy-commando/releases).
+Prebuilt Desktop UI + CLI packages for **Windows x64** and **macOS (arm64, x64, universal)** are published under [GitHub Releases](https://github.com/alpay35/copy-commando/releases).
+
+> **macOS note:** Because the `.app` bundle is ad-hoc signed, if macOS Gatekeeper warns on first launch, right-click `Copy Commando.app` → **Open** (or run `xattr -cr "Copy Commando.app"`).
 
 ---
 

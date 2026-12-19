@@ -1,9 +1,11 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -15,16 +17,56 @@ enum class CopyMode {
     Async
 };
 
+enum class Operation {
+    Copy,
+    Move
+};
+
+enum class VerifyAlgorithm {
+    None,
+    CRC32,
+    SHA256
+};
+
 enum class ExistPolicy {
     Overwrite,
+    OverwriteIfNewer,
     Skip,
     Rename
 };
 
+enum class ItemStatus {
+    Queued,
+    Copying,
+    Verifying,
+    Done,
+    Verified,
+    Skipped,
+    Failed,
+    HashMismatch,
+    Canceled
+};
+
+inline const char* item_status_label(ItemStatus st) {
+    switch (st) {
+        case ItemStatus::Queued: return "Queued";
+        case ItemStatus::Copying: return "Copying";
+        case ItemStatus::Verifying: return "Verifying";
+        case ItemStatus::Done: return "Done";
+        case ItemStatus::Verified: return "Verified";
+        case ItemStatus::Skipped: return "Skipped";
+        case ItemStatus::Failed: return "Failed";
+        case ItemStatus::HashMismatch: return "Mismatch";
+        case ItemStatus::Canceled: return "Canceled";
+    }
+    return "Unknown";
+}
+
 struct CopyOptions {
+    Operation operation{Operation::Copy};
     CopyMode mode{CopyMode::Auto};
     ExistPolicy on_exist{ExistPolicy::Overwrite};
-    bool verify_crc32{false};
+    VerifyAlgorithm verify{VerifyAlgorithm::None};
     size_t buffer_size_bytes{64 * 1024}; // 64 KB default
     size_t queue_depth{512};             // ~32 MB max in-flight at 64 KB chunks
     bool quiet{false};
@@ -35,11 +77,16 @@ struct CopyItem {
     std::filesystem::path dest;
     bool is_directory{false};
     uint64_t size{0};
-    uint32_t source_crc32{0};
-    uint32_t dest_crc32{0};
-    bool skipped{false};
-    bool failed{false};
+    uint64_t bytes_copied{0};
+    std::string source_hash;
+    std::string dest_hash;
+    ItemStatus status{ItemStatus::Queued};
     std::string error;
+
+    bool skipped() const { return status == ItemStatus::Skipped; }
+    bool failed() const {
+        return status == ItemStatus::Failed || status == ItemStatus::HashMismatch;
+    }
 };
 
 struct CopyStats {
@@ -47,45 +94,84 @@ struct CopyStats {
     uint64_t total_dirs{0};
     uint64_t total_bytes{0};
     uint64_t copied_files{0};
+    uint64_t verified_files{0};
     uint64_t skipped_files{0};
     uint64_t failed_files{0};
-    uint64_t crc_mismatches{0};
+    uint64_t hash_mismatches{0};
     uint64_t bytes_read{0};
     uint64_t bytes_written{0};
     bool used_async{false};
+    bool canceled{false};
     double prepare_ms{0.0};
     double copy_ms{0.0};
     double verify_ms{0.0};
 };
 
-using ProgressCallback = std::function<void(uint64_t bytes_written,
-                                            uint64_t total_bytes,
-                                            uint64_t files_done,
-                                            uint64_t total_files,
-                                            const std::string& current_file)>;
+struct ProgressSnapshot {
+    uint64_t total_bytes{0};
+    uint64_t bytes_written{0};
+    uint64_t total_files{0};
+    uint64_t files_done{0};
+    uint64_t current_file_bytes{0};
+    uint64_t current_file_size{0};
+    std::string current_file;
+    std::string phase; // "Preparing", "Copying", "Verifying", "Paused", "Done", "Canceled"
+};
+
+using ProgressCallback = std::function<void(const ProgressSnapshot&)>;
 
 class CopyEngine {
 public:
     explicit CopyEngine(CopyOptions options = {});
 
-    // Scans source and prepares copy plan. Throws std::runtime_error on fatal setup errors.
+    // Prepare single source -> destination
     void prepare(const std::filesystem::path& source,
                  const std::filesystem::path& destination);
 
-    // Executes the copy (and optional CRC32 verification). Returns summary stats.
+    // Prepare multiple sources -> destination directory
+    void prepare_multi(const std::vector<std::filesystem::path>& sources,
+                       const std::filesystem::path& destination);
+
+    // Executes the copy/move (and optional verification). Thread-safe with pause/resume/cancel.
     CopyStats execute(const ProgressCallback& progress_cb = nullptr);
 
+    // Re-queues only failed/mismatch/canceled items and executes again.
+    CopyStats retry_failed(const ProgressCallback& progress_cb = nullptr);
+
+    // Live transfer controls (safe to call from UI thread)
+    void pause();
+    void resume();
+    void cancel();
+    bool is_paused() const { return paused_.load(); }
+    bool is_canceled() const { return canceled_.load(); }
+
+    // Thread-safe snapshot of items for UI rendering
+    std::vector<CopyItem> items_snapshot() const;
     const std::vector<CopyItem>& items() const { return items_; }
     const CopyStats& stats() const { return stats_; }
 
+    // Export transfer report to CSV or plain text
+    bool export_report(const std::filesystem::path& report_path, bool csv = true) const;
+
 private:
+    void wait_if_paused();
     std::filesystem::path resolve_collision(const std::filesystem::path& dst) const;
-    uint32_t compute_file_crc32(const std::filesystem::path& path, bool& ok) const;
+    std::string compute_file_hash(const std::filesystem::path& path,
+                                  VerifyAlgorithm algo,
+                                  bool& ok);
+    CopyStats run_items(const std::vector<size_t>& indices,
+                        const ProgressCallback& progress_cb);
 
     CopyOptions options_;
+    mutable std::mutex items_mutex_;
     std::vector<CopyItem> items_;
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> dirs_for_metadata_;
     CopyStats stats_;
+
+    std::atomic<bool> paused_{false};
+    std::atomic<bool> canceled_{false};
+    std::mutex pause_mutex_;
+    std::condition_variable pause_cv_;
 };
 
 } // namespace copy_commando
