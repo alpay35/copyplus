@@ -1,37 +1,40 @@
 # copy-commando
 
-Manuel Saraiva (2016.05.07):
-TeraCopy is a great tool (http://codesector.com/teracopy), the problem is that it lacks performance , the release is buggy (crashes when trying to copy >100K files or so, and doesn't copy anything with a path longer than 256 characters) and the last release was years ago.
-Besides that, it's a paid tool.
+Fast, cross-platform C++17 file copy utility (ported from the original Windows/WTL9 TeraCopy alternative by Manuel Saraiva).
 
-In order to solve these problems, I've decided to create this alternative (in c++ with WTL), which I've made open-source due to lack for continuing on it.
+## Features
+- **Automatic sync/async copy decision** based on whether source and destination reside on the same physical disk/device (`--mode auto|sync|async`).
+- **Slicing-by-16 CRC32 verification** (`--verify`) with read-back integrity check.
+- **Metadata & timestamp preservation** (modification/access times, permissions on macOS/POSIX, Windows attributes & `\\?\` long paths >260 chars).
+- **Collision handling** (`--on-exist overwrite|skip|rename`).
+- **Preallocation** on supported filesystems to reduce fragmentation.
 
-The application features synchronous and asynchronous copy decision based on the source and destination;
-Attributes preservation;
-CRC32 checking.
+## Usage
 
-To compile use Visual Studio 2015. It should work in both x64 and x86 settings.
+```bash
+copy-commando [options] <source> <destination>
+```
 
-Pre-requisites: WTL9 (https://sourceforge.net/p/wtl/discussion/374433/thread/152f76ef/)
+### Options
+- `-m, --mode <auto|sync|async>` — Copy mode (default: `auto`)
+- `-v, --verify` — Verify copied files using CRC32
+- `-e, --on-exist <overwrite|skip|rename>` — Collision policy (default: `overwrite`)
+- `-b, --buffer <KB>` — Read/write buffer size in KB (default: `64`)
+- `-q, --quiet` — Suppress progress output
+- `-h, --help` — Show help message
+- `--version` — Show version information
 
+## Building from Source
 
-The WTL 9 include directory must be set in the Properties/VC++ Directories if it's different than "C:\WTL\WTL9\Include"
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+```
 
-There are 3 projects inside the solution:
-file_copy_lib: Library which contains all the code behind the scenes. The idea is that it could be used for other projects as well.
-file_copy_lib_test: Unit testing of the library.
-file_copy_dlg: Main dialog for the application.
+## Releases
+Prebuilt binaries for **Windows x64** and **macOS (arm64, x64, universal)** are automatically built via GitHub Actions and published under [GitHub Releases](https://github.com/alpay35/copy-commando/releases).
 
-Beware that this is an incomplete code (early alpha), optimizations weren't applied yet.
+---
 
-** TESTING the existing code **
-using file_copy_lib_test:
-In file_copy_lib_test.cpp, change the following line to the source and destination folders as needed:
-tester(_T("c:\\a"), _T("c:\\b"), false, false);
-
-
-using file_copy_dlg:
-In MainDlg.cpp, change the following line to the source and destination folders as needed:
-m_file_copy_thread.add(_T("c:\\a"), _T("c:\\b"));
-
-Note that you need access rights to the folders being used.
+### Original Project Notes
+The original 2016 Visual Studio 2015 / WTL9 Windows-only source code is preserved under `file_copy/`.

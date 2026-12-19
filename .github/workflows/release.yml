@@ -1,0 +1,126 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure CMake (Windows x64)
+        run: cmake -B build -A x64
+
+      - name: Build Release (Windows x64)
+        run: cmake --build build --config Release
+
+      - name: Smoke Test (Windows x64)
+        shell: pwsh
+        run: |
+          .\build\Release\copy-commando.exe --version
+          New-Item -ItemType Directory -Force -Path test_src | Out-Null
+          "copy-commando windows x64 test" | Out-File -Encoding utf8 test_src\hello.txt
+          .\build\Release\copy-commando.exe --mode async --verify test_src test_dst
+          if ((Get-Content test_src\hello.txt) -ne (Get-Content test_dst\hello.txt)) { exit 1 }
+
+      - name: Package Windows x64
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path build\Release\copy-commando.exe,LICENSE,README.md -DestinationPath dist\copy-commando-windows-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: copy-commando-windows-x64
+          path: dist/copy-commando-windows-x64.zip
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build macOS arm64
+        run: |
+          cmake -B build-arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+          cmake --build build-arm64 --config Release
+
+      - name: Build macOS x64
+        run: |
+          cmake -B build-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64
+          cmake --build build-x64 --config Release
+
+      - name: Create macOS Universal Binary
+        run: |
+          mkdir -p build-universal
+          lipo -create build-arm64/copy-commando build-x64/copy-commando -output build-universal/copy-commando
+          file build-arm64/copy-commando build-x64/copy-commando build-universal/copy-commando
+
+      - name: Smoke Test (macOS)
+        run: |
+          ./build-arm64/copy-commando --version
+          mkdir -p test_src
+          echo "copy-commando macos test" > test_src/hello.txt
+          ./build-arm64/copy-commando --mode async --verify test_src test_dst
+          diff -r test_src test_dst
+
+      - name: Package macOS Archives
+        run: |
+          mkdir -p dist
+          tar -czf dist/copy-commando-macos-arm64.tar.gz -C build-arm64 copy-commando -C "$GITHUB_WORKSPACE" LICENSE README.md
+          tar -czf dist/copy-commando-macos-x64.tar.gz -C build-x64 copy-commando -C "$GITHUB_WORKSPACE" LICENSE README.md
+          tar -czf dist/copy-commando-macos-universal.tar.gz -C build-universal copy-commando -C "$GITHUB_WORKSPACE" LICENSE README.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: copy-commando-macos
+          path: dist/copy-commando-macos-*.tar.gz
+
+  release:
+    needs: [build-windows-x64, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate Checksums
+        run: |
+          cd artifacts
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Determine Release Tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "value=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.tag.outputs.value }}"
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/* --clobber --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" artifacts/* \
+              --repo "${{ github.repository }}" \
+              --title "copy-commando $TAG" \
+              --notes "Cross-platform C++17 release of copy-commando for Windows x64 and macOS (arm64, x64, universal)."
+          fi

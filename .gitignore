@@ -10,3 +10,7 @@ file_copy/.vs/file_copy/v14/.suo
 *.sdf
 file_copy/file_copy.VC.opendb
 *.ilk
+
+build/
+build-*/
+dist/
