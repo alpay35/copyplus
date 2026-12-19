@@ -27,7 +27,7 @@
 
 namespace {
 
-constexpr const char* kAppTitle = "Copy Commando 2.1.2";
+constexpr const char* kAppTitle = "CopyPlus 2.2";
 
 std::string format_bytes(uint64_t bytes) {
     const char* units[] = {"B", "KB", "MB", "GB", "TB"};
@@ -553,7 +553,7 @@ int main(int argc, char* argv[]) {
         if (!app.sources.empty()) {
             copy_commando::shell::save_staged_transfer({app.operation_idx == 1, app.sources});
             app.toast_banner = "Staged " + std::to_string(app.sources.size()) +
-                               " item(s). Pick a destination here, or right-click any folder -> Paste with Copy Commando.";
+                               " item(s). Pick a destination here, or right-click any folder -> Paste with CopyPlus.";
         }
     } else if (!raw_paths.empty()) {
         for (size_t i = 0; i < raw_paths.size(); ++i) {
@@ -627,17 +627,17 @@ int main(int argc, char* argv[]) {
                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
                                       ImGuiWindowFlags_NoBringToFrontOnFocus;
 
-        ImGui::Begin("CopyCommandoMain", nullptr, root_flags);
+        ImGui::Begin("CopyPlusMain", nullptr, root_flags);
 
         bool is_running = app.running.load();
 
         // === HEADER BAR ===
         if (fonts.title) ImGui::PushFont(fonts.title);
-        ImGui::Text("Copy Commando");
+        ImGui::Text("CopyPlus");
         if (fonts.title) ImGui::PopFont();
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("v2.1.2  •  Fast File Transfer");
+        ImGui::TextDisabled("v2.2  •  Fast File Transfer");
 
         float right_controls_w = 345.0f;
         ImGui::SameLine(std::max(300.0f, ImGui::GetWindowContentRegionMax().x - right_controls_w));
@@ -906,7 +906,7 @@ int main(int argc, char* argv[]) {
         if (ImGui::Button("Export Log", ImVec2(108.0f, 34.0f))) {
             nfdchar_t* save_path = nullptr;
             nfdfilteritem_t filters[2] = {{"CSV Report", "csv"}, {"Text Report", "txt"}};
-            if (NFD_SaveDialog(&save_path, filters, 2, nullptr, "copy-commando-report.csv") == NFD_OKAY && save_path) {
+            if (NFD_SaveDialog(&save_path, filters, 2, nullptr, "copyplus-report.csv") == NFD_OKAY && save_path) {
                 std::string sp(save_path);
                 bool is_csv = sp.size() >= 4 && sp.substr(sp.size() - 4) == ".csv";
                 app.engine->export_report(sp, is_csv);

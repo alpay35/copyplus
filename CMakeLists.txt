@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(copy-commando VERSION 2.1.2 LANGUAGES C CXX)
+project(copyplus VERSION 2.2.0 LANGUAGES C CXX)
 if(APPLE)
     enable_language(OBJC)
 endif()
@@ -8,36 +8,36 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(BUILD_GUI "Build TeraCopy-style desktop GUI (Dear ImGui + GLFW + NFD)" ON)
+option(BUILD_GUI "Build CopyPlus TeraCopy-style desktop GUI (Dear ImGui + GLFW + NFD)" ON)
 
 find_package(Threads REQUIRED)
 
 # Core library
-add_library(copy_commando_core STATIC
+add_library(copyplus_core STATIC
     src/copy_engine.cpp
     src/crc32.cpp
     src/sha256.cpp
     src/shell_integration.cpp
 )
-target_include_directories(copy_commando_core PUBLIC src)
-target_link_libraries(copy_commando_core PUBLIC Threads::Threads)
+target_include_directories(copyplus_core PUBLIC src)
+target_link_libraries(copyplus_core PUBLIC Threads::Threads)
 
 if(WIN32)
-    target_link_libraries(copy_commando_core PUBLIC advapi32 shell32)
+    target_link_libraries(copyplus_core PUBLIC advapi32 shell32)
 endif()
 
 if(MSVC)
-    target_compile_options(copy_commando_core PRIVATE /W4 /O2)
-    target_compile_definitions(copy_commando_core PUBLIC _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(copyplus_core PRIVATE /W4 /O2)
+    target_compile_definitions(copyplus_core PUBLIC _CRT_SECURE_NO_WARNINGS)
 else()
-    target_compile_options(copy_commando_core PRIVATE -Wall -Wextra -O3)
+    target_compile_options(copyplus_core PRIVATE -Wall -Wextra -O3)
 endif()
 
 # CLI executable
-add_executable(copy-commando
+add_executable(copyplus
     src/main.cpp
 )
-target_link_libraries(copy-commando PRIVATE copy_commando_core)
+target_link_libraries(copyplus PRIVATE copyplus_core)
 
 # Desktop GUI executable
 if(BUILD_GUI)
@@ -90,14 +90,14 @@ if(BUILD_GUI)
     endif()
 
     if(WIN32)
-        add_executable(copy-commando-gui WIN32 src/gui_main.cpp)
-        set_target_properties(copy-commando-gui PROPERTIES LINK_FLAGS "/ENTRY:mainCRTStartup")
+        add_executable(copyplus-gui WIN32 src/gui_main.cpp)
+        set_target_properties(copyplus-gui PROPERTIES LINK_FLAGS "/ENTRY:mainCRTStartup")
     else()
-        add_executable(copy-commando-gui src/gui_main.cpp)
+        add_executable(copyplus-gui src/gui_main.cpp)
     endif()
 
-    target_link_libraries(copy-commando-gui PRIVATE
-        copy_commando_core
+    target_link_libraries(copyplus-gui PRIVATE
+        copyplus_core
         imgui_lib
         glfw
         nfd
@@ -105,6 +105,6 @@ if(BUILD_GUI)
     )
 
     if(APPLE)
-        target_compile_definitions(copy-commando-gui PRIVATE GL_SILENCE_DEPRECATION)
+        target_compile_definitions(copyplus-gui PRIVATE GL_SILENCE_DEPRECATION)
     endif()
 endif()

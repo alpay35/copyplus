@@ -40,11 +40,11 @@ fs::path get_home_dir() {
 }
 
 fs::path staged_file_path() {
-    return get_home_dir() / ".copy-commando-staged.txt";
+    return get_home_dir() / ".copyplus-staged.txt";
 }
 
 fs::path recent_destinations_path() {
-    return get_home_dir() / ".copy-commando-destinations.txt";
+    return get_home_dir() / ".copyplus-destinations.txt";
 }
 
 std::string shell_quote_posix(const std::string& s) {
@@ -324,17 +324,17 @@ fs::path current_executable_path() {
 
 bool is_context_menu_installed() {
 #ifdef _WIN32
-    return reg_key_exists(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\CopyCommandoCopy");
+    return reg_key_exists(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\CopyPlusCopy");
 #elif defined(__APPLE__)
     std::error_code ec;
-    fs::path svc = get_home_dir() / "Library" / "Services" / "Copy with Copy Commando.workflow";
+    fs::path svc = get_home_dir() / "Library" / "Services" / "Copy with CopyPlus.workflow";
     return fs::exists(svc, ec);
 #else
     std::error_code ec;
     fs::path home = get_home_dir();
-    return fs::exists(home / ".local/share/nautilus/scripts/Copy with Copy Commando", ec) ||
-           fs::exists(home / ".local/share/kio/servicemenus/copy-commando.desktop", ec) ||
-           fs::exists(home / ".local/share/nemo/actions/copy-commando-copy.nemo_action", ec);
+    return fs::exists(home / ".local/share/nautilus/scripts/Copy with CopyPlus", ec) ||
+           fs::exists(home / ".local/share/kio/servicemenus/copyplus.desktop", ec) ||
+           fs::exists(home / ".local/share/nemo/actions/copyplus-copy.nemo_action", ec);
 #endif
 }
 
@@ -359,20 +359,20 @@ IntegrationResult install_context_menu(const fs::path& gui_exe_path) {
 
     bool ok = true;
     // Files
-    ok &= add_entry(L"Software\\Classes\\*\\shell", L"CopyCommandoCopy",
-                    L"Copy with Copy Commando", L"--action copy \"%1\"");
-    ok &= add_entry(L"Software\\Classes\\*\\shell", L"CopyCommandoMove",
-                    L"Move with Copy Commando", L"--action move \"%1\"");
+    ok &= add_entry(L"Software\\Classes\\*\\shell", L"CopyPlusCopy",
+                    L"Copy with CopyPlus", L"--action copy \"%1\"");
+    ok &= add_entry(L"Software\\Classes\\*\\shell", L"CopyPlusMove",
+                    L"Move with CopyPlus", L"--action move \"%1\"");
     // Folders
-    ok &= add_entry(L"Software\\Classes\\Directory\\shell", L"CopyCommandoCopy",
-                    L"Copy with Copy Commando", L"--action copy \"%1\"");
-    ok &= add_entry(L"Software\\Classes\\Directory\\shell", L"CopyCommandoMove",
-                    L"Move with Copy Commando", L"--action move \"%1\"");
-    ok &= add_entry(L"Software\\Classes\\Directory\\shell", L"CopyCommandoPaste",
-                    L"Paste here with Copy Commando", L"--paste \"%1\"");
+    ok &= add_entry(L"Software\\Classes\\Directory\\shell", L"CopyPlusCopy",
+                    L"Copy with CopyPlus", L"--action copy \"%1\"");
+    ok &= add_entry(L"Software\\Classes\\Directory\\shell", L"CopyPlusMove",
+                    L"Move with CopyPlus", L"--action move \"%1\"");
+    ok &= add_entry(L"Software\\Classes\\Directory\\shell", L"CopyPlusPaste",
+                    L"Paste here with CopyPlus", L"--paste \"%1\"");
     // Folder background
-    ok &= add_entry(L"Software\\Classes\\Directory\\Background\\shell", L"CopyCommandoPaste",
-                    L"Paste here with Copy Commando", L"--paste \"%V\"");
+    ok &= add_entry(L"Software\\Classes\\Directory\\Background\\shell", L"CopyPlusPaste",
+                    L"Paste here with CopyPlus", L"--paste \"%V\"");
 
     if (!ok) {
         return {false, "Failed to write Windows Registry context menu keys."};
@@ -388,9 +388,9 @@ IntegrationResult install_context_menu(const fs::path& gui_exe_path) {
     std::string paste_script = exe_q + " --paste \"$1\" >/dev/null 2>&1 &\n";
 
     bool ok = true;
-    ok &= write_macos_workflow(services_dir, "Copy with Copy Commando", "public.item", copy_script);
-    ok &= write_macos_workflow(services_dir, "Move with Copy Commando", "public.item", move_script);
-    ok &= write_macos_workflow(services_dir, "Paste with Copy Commando", "public.folder", paste_script);
+    ok &= write_macos_workflow(services_dir, "Copy with CopyPlus", "public.item", copy_script);
+    ok &= write_macos_workflow(services_dir, "Move with CopyPlus", "public.item", move_script);
+    ok &= write_macos_workflow(services_dir, "Paste with CopyPlus", "public.folder", paste_script);
 
     if (!ok) {
         return {false, "Failed to create macOS Finder Quick Actions in ~/Library/Services."};
@@ -414,38 +414,38 @@ IntegrationResult install_context_menu(const fs::path& gui_exe_path) {
             ::chmod(p.c_str(), 0755);
         }
     };
-    write_script(nautilus_dir / "Copy with Copy Commando",
+    write_script(nautilus_dir / "Copy with CopyPlus",
                  exe_q + " --action copy \"$@\" >/dev/null 2>&1 &");
-    write_script(nautilus_dir / "Move with Copy Commando",
+    write_script(nautilus_dir / "Move with CopyPlus",
                  exe_q + " --action move \"$@\" >/dev/null 2>&1 &");
-    write_script(nautilus_dir / "Paste with Copy Commando",
+    write_script(nautilus_dir / "Paste with CopyPlus",
                  exe_q + " --paste \"${1:-$PWD}\" >/dev/null 2>&1 &");
 
     // 2. KDE / Dolphin service menu
     fs::path kde_dir = home / ".local/share/kio/servicemenus";
     fs::create_directories(kde_dir, ec);
     {
-        std::ofstream f(kde_dir / "copy-commando.desktop");
+        std::ofstream f(kde_dir / "copyplus.desktop");
         if (f) {
             f << "[Desktop Entry]\n"
               << "Type=Service\n"
               << "MimeType=all/all;\n"
-              << "Actions=CopyCommandoCopy;CopyCommandoMove;CopyCommandoPaste;\n"
-              << "X-KDE-Submenu=Copy Commando\n\n"
-              << "[Desktop Action CopyCommandoCopy]\n"
-              << "Name=Copy with Copy Commando\n"
+              << "Actions=CopyPlusCopy;CopyPlusMove;CopyPlusPaste;\n"
+              << "X-KDE-Submenu=CopyPlus\n\n"
+              << "[Desktop Action CopyPlusCopy]\n"
+              << "Name=Copy with CopyPlus\n"
               << "Icon=edit-copy\n"
               << "Exec=" << exe_q << " --action copy %F\n\n"
-              << "[Desktop Action CopyCommandoMove]\n"
-              << "Name=Move with Copy Commando\n"
+              << "[Desktop Action CopyPlusMove]\n"
+              << "Name=Move with CopyPlus\n"
               << "Icon=edit-cut\n"
               << "Exec=" << exe_q << " --action move %F\n\n"
-              << "[Desktop Action CopyCommandoPaste]\n"
-              << "Name=Paste here with Copy Commando\n"
+              << "[Desktop Action CopyPlusPaste]\n"
+              << "Name=Paste here with CopyPlus\n"
               << "Icon=edit-paste\n"
               << "Exec=" << exe_q << " --paste %f\n";
         }
-        ::chmod((kde_dir / "copy-commando.desktop").c_str(), 0755);
+        ::chmod((kde_dir / "copyplus.desktop").c_str(), 0755);
     }
 
     // 3. Nemo actions
@@ -462,9 +462,9 @@ IntegrationResult install_context_menu(const fs::path& gui_exe_path) {
               << "Extensions=any;\n";
         }
     };
-    write_nemo("copy-commando-copy.nemo_action", "Copy with Copy Commando", "--action copy %F", "notnone");
-    write_nemo("copy-commando-move.nemo_action", "Move with Copy Commando", "--action move %F", "notnone");
-    write_nemo("copy-commando-paste.nemo_action", "Paste here with Copy Commando", "--paste %P", "any");
+    write_nemo("copyplus-copy.nemo_action", "Copy with CopyPlus", "--action copy %F", "notnone");
+    write_nemo("copyplus-move.nemo_action", "Move with CopyPlus", "--action move %F", "notnone");
+    write_nemo("copyplus-paste.nemo_action", "Paste here with CopyPlus", "--paste %P", "any");
 
     return {true, "Linux context menus installed (Nautilus, Dolphin, Nemo)."};
 #endif
@@ -472,6 +472,12 @@ IntegrationResult install_context_menu(const fs::path& gui_exe_path) {
 
 IntegrationResult uninstall_context_menu() {
 #ifdef _WIN32
+    delete_reg_tree(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\CopyPlusCopy");
+    delete_reg_tree(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\CopyPlusMove");
+    delete_reg_tree(HKEY_CURRENT_USER, L"Software\\Classes\\Directory\\shell\\CopyPlusCopy");
+    delete_reg_tree(HKEY_CURRENT_USER, L"Software\\Classes\\Directory\\shell\\CopyPlusMove");
+    delete_reg_tree(HKEY_CURRENT_USER, L"Software\\Classes\\Directory\\shell\\CopyPlusPaste");
+    delete_reg_tree(HKEY_CURRENT_USER, L"Software\\Classes\\Directory\\Background\\shell\\CopyPlusPaste");
     delete_reg_tree(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\CopyCommandoCopy");
     delete_reg_tree(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\CopyCommandoMove");
     delete_reg_tree(HKEY_CURRENT_USER, L"Software\\Classes\\Directory\\shell\\CopyCommandoCopy");
@@ -482,6 +488,9 @@ IntegrationResult uninstall_context_menu() {
 #elif defined(__APPLE__)
     std::error_code ec;
     fs::path services_dir = get_home_dir() / "Library" / "Services";
+    fs::remove_all(services_dir / "Copy with CopyPlus.workflow", ec);
+    fs::remove_all(services_dir / "Move with CopyPlus.workflow", ec);
+    fs::remove_all(services_dir / "Paste with CopyPlus.workflow", ec);
     fs::remove_all(services_dir / "Copy with Copy Commando.workflow", ec);
     fs::remove_all(services_dir / "Move with Copy Commando.workflow", ec);
     fs::remove_all(services_dir / "Paste with Copy Commando.workflow", ec);
@@ -490,6 +499,13 @@ IntegrationResult uninstall_context_menu() {
 #else
     std::error_code ec;
     fs::path home = get_home_dir();
+    fs::remove(home / ".local/share/nautilus/scripts/Copy with CopyPlus", ec);
+    fs::remove(home / ".local/share/nautilus/scripts/Move with CopyPlus", ec);
+    fs::remove(home / ".local/share/nautilus/scripts/Paste with CopyPlus", ec);
+    fs::remove(home / ".local/share/kio/servicemenus/copyplus.desktop", ec);
+    fs::remove(home / ".local/share/nemo/actions/copyplus-copy.nemo_action", ec);
+    fs::remove(home / ".local/share/nemo/actions/copyplus-move.nemo_action", ec);
+    fs::remove(home / ".local/share/nemo/actions/copyplus-paste.nemo_action", ec);
     fs::remove(home / ".local/share/nautilus/scripts/Copy with Copy Commando", ec);
     fs::remove(home / ".local/share/nautilus/scripts/Move with Copy Commando", ec);
     fs::remove(home / ".local/share/nautilus/scripts/Paste with Copy Commando", ec);

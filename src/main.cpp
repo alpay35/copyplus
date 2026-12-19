@@ -12,7 +12,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "2.1.2";
+constexpr const char* kVersion = "2.2.0";
 
 std::string format_bytes(uint64_t bytes) {
     const char* units[] = {"B", "KB", "MB", "GB", "TB"};
@@ -28,7 +28,7 @@ std::string format_bytes(uint64_t bytes) {
 }
 
 void print_usage(const char* prog) {
-    std::cout << "copy-commando v" << kVersion << " - Fast cross-platform TeraCopy-style file copy utility\n"
+    std::cout << "copyplus v" << kVersion << " - Fast cross-platform TeraCopy-style file copy utility\n"
               << "Usage:\n"
               << "  " << prog << " [options] <source...> <destination>\n\n"
               << "Options:\n"
@@ -61,14 +61,14 @@ int main(int argc, char* argv[]) {
             print_usage(argv[0]);
             return 0;
         } else if (arg == "--version") {
-            std::cout << "copy-commando " << kVersion << "\n";
+            std::cout << "copyplus " << kVersion << "\n";
             return 0;
         } else if (arg == "--install-context-menu") {
             auto gui_path = shell::current_executable_path().parent_path();
 #ifdef _WIN32
-            gui_path /= "copy-commando-gui.exe";
+            gui_path /= "copyplus-gui.exe";
 #else
-            gui_path /= "copy-commando-gui";
+            gui_path /= "copyplus-gui";
 #endif
             auto res = shell::install_context_menu(std::filesystem::exists(gui_path) ? gui_path : std::filesystem::path{});
             std::cout << res.message << "\n";

@@ -826,8 +826,8 @@ bool CopyEngine::export_report(const fs::path& report_path, bool csv) const {
                 << csv_escape(item.error) << "\n";
         }
     } else {
-        out << "Copy Commando Transfer Report\n"
-            << "=============================\n"
+        out << "CopyPlus Transfer Report\n"
+            << "========================\n"
             << "Total files:   " << stats_.total_files << "\n"
             << "Copied:        " << stats_.copied_files << "\n"
             << "Verified:      " << stats_.verified_files << "\n"

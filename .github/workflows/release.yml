@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.1.2)'
+        description: 'Release tag (e.g. v2.2.0)'
         required: true
-        default: 'v2.1.2'
+        default: 'v2.2.0'
 
 permissions:
   contents: write
@@ -29,23 +29,23 @@ jobs:
       - name: Smoke Test (Windows x64)
         shell: pwsh
         run: |
-          .\build\Release\copy-commando.exe --version
-          if (!(Test-Path .\build\Release\copy-commando-gui.exe)) { exit 1 }
+          .\build\Release\copyplus.exe --version
+          if (!(Test-Path .\build\Release\copyplus-gui.exe)) { exit 1 }
           New-Item -ItemType Directory -Force -Path test_src | Out-Null
-          "copy-commando windows x64 v2.1 test" | Out-File -Encoding utf8 test_src\hello.txt
-          .\build\Release\copy-commando.exe --mode async --verify sha256 test_src test_dst
+          "copyplus windows x64 v2.2 test" | Out-File -Encoding utf8 test_src\hello.txt
+          .\build\Release\copyplus.exe --mode async --verify sha256 test_src test_dst
           if ((Get-Content test_src\hello.txt) -ne (Get-Content test_dst\hello.txt)) { exit 1 }
 
       - name: Package Windows x64
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path build\Release\copy-commando-gui.exe,build\Release\copy-commando.exe,LICENSE,README.md -DestinationPath dist\copy-commando-windows-x64.zip
+          Compress-Archive -Path build\Release\copyplus-gui.exe,build\Release\copyplus.exe,LICENSE,README.md -DestinationPath dist\copyplus-windows-x64.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: copy-commando-windows-x64
-          path: dist/copy-commando-windows-x64.zip
+          name: copyplus-windows-x64
+          path: dist/copyplus-windows-x64.zip
 
   build-macos:
     runs-on: macos-latest
@@ -65,16 +65,16 @@ jobs:
       - name: Create macOS Universal Binaries
         run: |
           mkdir -p build-universal
-          lipo -create build-arm64/copy-commando build-x64/copy-commando -output build-universal/copy-commando
-          lipo -create build-arm64/copy-commando-gui build-x64/copy-commando-gui -output build-universal/copy-commando-gui
-          file build-universal/copy-commando build-universal/copy-commando-gui
+          lipo -create build-arm64/copyplus build-x64/copyplus -output build-universal/copyplus
+          lipo -create build-arm64/copyplus-gui build-x64/copyplus-gui -output build-universal/copyplus-gui
+          file build-universal/copyplus build-universal/copyplus-gui
 
       - name: Smoke Test (macOS)
         run: |
-          ./build-arm64/copy-commando --version
+          ./build-arm64/copyplus --version
           mkdir -p test_src
-          echo "copy-commando macos v2.1 test" > test_src/hello.txt
-          ./build-arm64/copy-commando --mode async --verify sha256 test_src test_dst
+          echo "copyplus macos v2.2 test" > test_src/hello.txt
+          ./build-arm64/copyplus --mode async --verify sha256 test_src test_dst
           diff -r test_src test_dst
 
       - name: Package macOS .app Bundles & CLI
@@ -85,14 +85,14 @@ jobs:
             BINDIR="$2"
             STAGE="stage-$ARCH"
             rm -rf "$STAGE"
-            mkdir -p "$STAGE/Copy Commando.app/Contents/MacOS"
-            cp "$BINDIR/copy-commando-gui" "$STAGE/Copy Commando.app/Contents/MacOS/Copy Commando"
-            cp assets/Info.plist "$STAGE/Copy Commando.app/Contents/Info.plist"
-            chmod +x "$STAGE/Copy Commando.app/Contents/MacOS/Copy Commando"
-            codesign --force --deep --sign - "$STAGE/Copy Commando.app"
-            cp "$BINDIR/copy-commando" "$STAGE/copy-commando"
+            mkdir -p "$STAGE/CopyPlus.app/Contents/MacOS"
+            cp "$BINDIR/copyplus-gui" "$STAGE/CopyPlus.app/Contents/MacOS/CopyPlus"
+            cp assets/Info.plist "$STAGE/CopyPlus.app/Contents/Info.plist"
+            chmod +x "$STAGE/CopyPlus.app/Contents/MacOS/CopyPlus"
+            codesign --force --deep --sign - "$STAGE/CopyPlus.app"
+            cp "$BINDIR/copyplus" "$STAGE/copyplus"
             cp LICENSE README.md "$STAGE/"
-            (cd "$STAGE" && zip -r "../dist/copy-commando-macos-$ARCH.zip" "Copy Commando.app" copy-commando LICENSE README.md)
+            (cd "$STAGE" && zip -r "../dist/copyplus-macos-$ARCH.zip" "CopyPlus.app" copyplus LICENSE README.md)
           }
 
           package_arch arm64 build-arm64
@@ -101,8 +101,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: copy-commando-macos
-          path: dist/copy-commando-macos-*.zip
+          name: copyplus-macos
+          path: dist/copyplus-macos-*.zip
 
   build-linux-x64:
     runs-on: ubuntu-latest
@@ -121,23 +121,23 @@ jobs:
 
       - name: Smoke Test (Linux x64)
         run: |
-          ./build/copy-commando --version
-          test -x ./build/copy-commando-gui
+          ./build/copyplus --version
+          test -x ./build/copyplus-gui
           mkdir -p test_src
-          echo "copy-commando linux x64 v2.1 test" > test_src/hello.txt
-          ./build/copy-commando --mode async --verify sha256 test_src test_dst
+          echo "copyplus linux x64 v2.2 test" > test_src/hello.txt
+          ./build/copyplus --mode async --verify sha256 test_src test_dst
           diff -r test_src test_dst
 
       - name: Package Linux x64
         run: |
           mkdir -p dist stage-linux
-          cp build/copy-commando-gui build/copy-commando LICENSE README.md stage-linux/
-          tar -czf dist/copy-commando-linux-x64.tar.gz -C stage-linux copy-commando-gui copy-commando LICENSE README.md
+          cp build/copyplus-gui build/copyplus LICENSE README.md stage-linux/
+          tar -czf dist/copyplus-linux-x64.tar.gz -C stage-linux copyplus-gui copyplus LICENSE README.md
 
       - uses: actions/upload-artifact@v4
         with:
-          name: copy-commando-linux-x64
-          path: dist/copy-commando-linux-x64.tar.gz
+          name: copyplus-linux-x64
+          path: dist/copyplus-linux-x64.tar.gz
 
   release:
     needs: [build-windows-x64, build-macos, build-linux-x64]
@@ -169,21 +169,19 @@ jobs:
         run: |
           TAG="${{ steps.tag.outputs.value }}"
           NOTES=$(cat <<'EOF'
-          ## Copy Commando — Modernized UI + All-OS Right-Click Context Menu
+          ## CopyPlus — High-Speed Cross-Platform File Transfer (UI + CLI)
 
           ### Included Binaries
-          - **Windows x64 (`copy-commando-windows-x64.zip`)**: `copy-commando-gui.exe` (Desktop UI) + `copy-commando.exe` (CLI)
-          - **macOS (`copy-commando-macos-{arm64,x64,universal}.zip`)**: `Copy Commando.app` (Desktop UI) + `copy-commando` (CLI)
-          - **Linux x64 (`copy-commando-linux-x64.tar.gz`)**: `copy-commando-gui` (Desktop UI) + `copy-commando` (CLI)
+          - **Windows x64 (`copyplus-windows-x64.zip`)**: `copyplus-gui.exe` (Desktop UI) + `copyplus.exe` (CLI)
+          - **macOS (`copyplus-macos-{arm64,x64,universal}.zip`)**: `CopyPlus.app` (Desktop UI) + `copyplus` (CLI)
+          - **Linux x64 (`copyplus-linux-x64.tar.gz`)**: `copyplus-gui` (Desktop UI) + `copyplus` (CLI)
 
-          ### What's New in v2.1.0
-          - **Modern HiDPI Typography**: Loads crisp native system sans-serif fonts (SF Pro on macOS, Segoe UI on Windows, Inter/Noto/DejaVu on Linux) at full Retina/HiDPI resolution with Turkish & European UTF-8 character support.
-          - **2026 Color Palette & Visual Polish**: Obsidian/Indigo dark theme and clean Sonoma/Mica light theme, pill-style status badges, improved card elevation and spacing.
-          - **OS Right-Click Context Menu Integration (All OS)** — 1-click `+ Context Menu` toggle in the header (no admin/root required):
-            - **Windows Explorer**: `Copy with Copy Commando`, `Move with Copy Commando`, `Paste here with Copy Commando` (HKCU)
-            - **macOS Finder**: Quick Actions / Services in `~/Library/Services`
-            - **Linux**: Nautilus scripts, KDE Dolphin ServiceMenus, and Nemo actions
-          - **In-App Right-Click Context Menus**: Right-click any item in Sources or Queue to copy paths/hashes or reveal in Finder / Explorer / File Manager.
+          ### Highlights
+          - Renamed application, bundles, CLI, and OS right-click context menus to **CopyPlus**
+          - Destination dropdown with persistent recent copy/move destinations history
+          - Modern HiDPI typography (SF Pro, Segoe UI, Inter/DejaVu) & 2026 Dark/Light themes
+          - All-OS Right-Click Context Menu integration (Windows Explorer, macOS Finder Quick Actions, Linux Nautilus/Dolphin/Nemo)
+          - Smoothed real-time speed graph, 1 MB default buffer, CRC32 & SHA-256 verification, Pause/Resume/Cancel, Retry Failed, and CSV/TXT export
           EOF
           )
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
@@ -191,6 +189,6 @@ jobs:
           else
             gh release create "$TAG" artifacts/* \
               --repo "${{ github.repository }}" \
-              --title "copy-commando $TAG" \
+              --title "CopyPlus $TAG" \
               --notes "$NOTES"
           fi
