@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <iomanip>
 #include <memory>
@@ -26,7 +27,7 @@
 
 namespace {
 
-constexpr const char* kAppTitle = "Copy Commando 2.1";
+constexpr const char* kAppTitle = "Copy Commando 2.1.1";
 
 std::string format_bytes(uint64_t bytes) {
     const char* units[] = {"B", "KB", "MB", "GB", "TB"};
@@ -277,7 +278,7 @@ struct AppState {
     int verify_idx{1};      // 0=Off, 1=CRC32, 2=SHA-256
     int mode_idx{0};        // 0=Auto, 1=Sync, 2=Async
     int on_exist_idx{0};    // 0=Overwrite, 1=If Newer, 2=Skip, 3=Rename
-    int buffer_idx{0};      // 0=64KB, 1=256KB, 2=1MB, 3=4MB
+    int buffer_idx{1};      // 0=256KB, 1=1MB (default), 2=4MB, 3=8MB, 4=16MB
     bool dark_theme{true};
     bool show_queue{true};
     bool ctx_menu_installed{false};
@@ -299,7 +300,7 @@ struct AppState {
 
     std::chrono::steady_clock::time_point run_start;
     std::chrono::steady_clock::time_point last_sample_time;
-    uint64_t last_sample_bytes{0};
+    std::deque<std::pair<std::chrono::steady_clock::time_point, uint64_t>> speed_window;
     double current_mbps{0.0};
     std::array<float, 120> speed_history{};
     size_t speed_history_offset{0};
@@ -331,8 +332,10 @@ struct AppState {
         else if (on_exist_idx == 3) opt.on_exist = ExistPolicy::Rename;
         else opt.on_exist = ExistPolicy::Overwrite;
 
-        constexpr size_t kBufSizes[] = {64 * 1024, 256 * 1024, 1024 * 1024, 4 * 1024 * 1024};
-        opt.buffer_size_bytes = kBufSizes[std::clamp(buffer_idx, 0, 3)];
+        constexpr size_t kBufSizes[] = {
+            256 * 1024, 1024 * 1024, 4 * 1024 * 1024, 8 * 1024 * 1024, 16 * 1024 * 1024};
+        opt.buffer_size_bytes = kBufSizes[std::clamp(buffer_idx, 0, 4)];
+        opt.queue_depth = std::max<size_t>(16, (64 * 1024 * 1024) / opt.buffer_size_bytes);
         opt.quiet = true;
         return opt;
     }
@@ -365,10 +368,11 @@ struct AppState {
         toast_banner.clear();
         speed_history.fill(0.0f);
         speed_history_offset = 0;
+        speed_window.clear();
         current_mbps = 0.0;
-        last_sample_bytes = 0;
         run_start = std::chrono::steady_clock::now();
         last_sample_time = run_start;
+        speed_window.emplace_back(run_start, 0);
         running.store(true);
         has_run.store(true);
 
@@ -575,13 +579,27 @@ int main(int argc, char* argv[]) {
                     std::lock_guard<std::mutex> lock(app.ui_mutex);
                     cur_bytes = app.progress.bytes_written;
                 }
-                double mbps = (cur_bytes >= app.last_sample_bytes)
-                                  ? (static_cast<double>(cur_bytes - app.last_sample_bytes) / (1024.0 * 1024.0)) / dt
-                                  : 0.0;
-                app.current_mbps = mbps;
-                app.last_sample_bytes = cur_bytes;
+                app.speed_window.emplace_back(now, cur_bytes);
+                // Keep a 2.5-second sliding window so USB/HDD cache flushes don't spike to 0 MB/s
+                while (app.speed_window.size() > 2 &&
+                       std::chrono::duration<double>(now - app.speed_window.front().first).count() > 2.5) {
+                    app.speed_window.pop_front();
+                }
+                double win_dt = std::chrono::duration<double>(now - app.speed_window.front().first).count();
+                uint64_t win_bytes = (cur_bytes >= app.speed_window.front().second)
+                                         ? (cur_bytes - app.speed_window.front().second)
+                                         : 0;
+                double win_mbps = (win_dt > 0.05)
+                                      ? (static_cast<double>(win_bytes) / (1024.0 * 1024.0)) / win_dt
+                                      : 0.0;
+                // Smooth with EMA for clean real-time graph
+                if (app.current_mbps <= 0.001) {
+                    app.current_mbps = win_mbps;
+                } else {
+                    app.current_mbps = 0.65 * app.current_mbps + 0.35 * win_mbps;
+                }
                 app.last_sample_time = now;
-                app.speed_history[app.speed_history_offset] = static_cast<float>(mbps);
+                app.speed_history[app.speed_history_offset] = static_cast<float>(app.current_mbps);
                 app.speed_history_offset = (app.speed_history_offset + 1) % app.speed_history.size();
             }
 
@@ -616,7 +634,7 @@ int main(int argc, char* argv[]) {
         if (fonts.title) ImGui::PopFont();
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("v2.1  •  Fast File Transfer");
+        ImGui::TextDisabled("v2.1.1  •  Fast File Transfer");
 
         float right_controls_w = 345.0f;
         ImGui::SameLine(std::max(300.0f, ImGui::GetWindowContentRegionMax().x - right_controls_w));
@@ -744,7 +762,7 @@ int main(int argc, char* argv[]) {
         const char* verify_items[] = {"Off", "CRC32", "SHA-256"};
         const char* mode_items[] = {"Auto", "Sync", "Async"};
         const char* exist_items[] = {"Overwrite", "If Newer", "Skip", "Rename"};
-        const char* buf_items[] = {"64 KB", "256 KB", "1 MB", "4 MB"};
+        const char* buf_items[] = {"256 KB", "1 MB", "4 MB", "8 MB", "16 MB"};
 
         ImGui::SetNextItemWidth(92.0f);
         ImGui::Combo("Action", &app.operation_idx, op_items, IM_ARRAYSIZE(op_items));
@@ -844,7 +862,8 @@ int main(int argc, char* argv[]) {
 
         // === LIVE PROGRESS & SPEED GRAPH CARD ===
         ImGui::Spacing();
-        ImGui::BeginChild("ProgressCard", ImVec2(0, 152.0f), true);
+        ImGui::BeginChild("ProgressCard", ImVec2(0, 174.0f), true,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
         float file_frac = (prog.current_file_size > 0)
                               ? static_cast<float>(prog.current_file_bytes) / static_cast<float>(prog.current_file_size)
@@ -855,12 +874,21 @@ int main(int argc, char* argv[]) {
         file_frac = std::clamp(file_frac, 0.0f, 1.0f);
         total_frac = std::clamp(total_frac, 0.0f, 1.0f);
 
-        char file_overlay[256];
-        if (!prog.current_file.empty() && is_running) {
-            std::snprintf(file_overlay, sizeof(file_overlay), "File: %s (%.1f%%)",
-                          prog.current_file.c_str(), file_frac * 100.0f);
+        std::string active_label = (!prog.current_file.empty() && is_running)
+                                       ? (prog.phase + ": " + prog.current_file)
+                                       : banner;
+        if (active_label.size() > 74) {
+            active_label = active_label.substr(0, 71) + "...";
+        }
+
+        char file_overlay[128];
+        if (prog.current_file_size > 0 && is_running) {
+            std::snprintf(file_overlay, sizeof(file_overlay), "%.1f%%  (%s / %s)",
+                          file_frac * 100.0f,
+                          format_bytes(prog.current_file_bytes).c_str(),
+                          format_bytes(prog.current_file_size).c_str());
         } else {
-            std::snprintf(file_overlay, sizeof(file_overlay), "%s", banner.c_str());
+            std::snprintf(file_overlay, sizeof(file_overlay), "%.1f%%", file_frac * 100.0f);
         }
 
         char total_overlay[256];
@@ -873,8 +901,9 @@ int main(int argc, char* argv[]) {
 
         float left_w = ImGui::GetContentRegionAvail().x * 0.62f;
         ImGui::BeginGroup();
-        ImGui::ProgressBar(file_frac, ImVec2(left_w, 25.0f), file_overlay);
-        ImGui::ProgressBar(total_frac, ImVec2(left_w, 27.0f), total_overlay);
+        ImGui::TextUnformatted(active_label.c_str());
+        ImGui::ProgressBar(file_frac, ImVec2(left_w, 24.0f), file_overlay);
+        ImGui::ProgressBar(total_frac, ImVec2(left_w, 26.0f), total_overlay);
 
         double elapsed = app.has_run.load()
                              ? (is_running ? std::chrono::duration<double>(now - app.run_start).count()
@@ -884,8 +913,9 @@ int main(int argc, char* argv[]) {
                               ? (static_cast<double>(prog.bytes_written) / (1024.0 * 1024.0)) / elapsed
                               : 0.0;
         double display_mbps = is_running ? app.current_mbps : avg_mbps;
-        double eta = (is_running && avg_mbps > 0.01 && prog.total_bytes > prog.bytes_written)
-                         ? (static_cast<double>(prog.total_bytes - prog.bytes_written) / (1024.0 * 1024.0)) / avg_mbps
+        double eta_rate = (app.current_mbps > 0.1) ? app.current_mbps : avg_mbps;
+        double eta = (is_running && eta_rate > 0.01 && prog.total_bytes > prog.bytes_written)
+                         ? (static_cast<double>(prog.total_bytes - prog.bytes_written) / (1024.0 * 1024.0)) / eta_rate
                          : 0.0;
 
         ImGui::Spacing();
@@ -917,7 +947,7 @@ int main(int argc, char* argv[]) {
                          nullptr,
                          0.0f,
                          max_val * 1.15f,
-                         ImVec2(ImGui::GetContentRegionAvail().x, 98.0f));
+                         ImVec2(ImGui::GetContentRegionAvail().x, 122.0f));
         ImGui::EndGroup();
 
         ImGui::EndChild();

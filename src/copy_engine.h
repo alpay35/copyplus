@@ -67,8 +67,8 @@ struct CopyOptions {
     CopyMode mode{CopyMode::Auto};
     ExistPolicy on_exist{ExistPolicy::Overwrite};
     VerifyAlgorithm verify{VerifyAlgorithm::None};
-    size_t buffer_size_bytes{64 * 1024}; // 64 KB default
-    size_t queue_depth{512};             // ~32 MB max in-flight at 64 KB chunks
+    size_t buffer_size_bytes{1024 * 1024}; // 1 MB default
+    size_t queue_depth{64};                // ~64 MB max in-flight at 1 MB chunks
     bool quiet{false};
 };
 

@@ -446,6 +446,9 @@ CopyStats CopyEngine::run_items(const std::vector<size_t>& indices,
         progress_cb(snap);
     };
 
+    auto last_progress_emit = std::chrono::steady_clock::now();
+    uint64_t current_file_written = 0;
+
     auto write_task_handler = [&](WriteTask& task, FILE*& current_fp, size_t& current_idx) {
         wait_if_paused();
         if (canceled_.load()) {
@@ -459,12 +462,14 @@ CopyStats CopyEngine::run_items(const std::vector<size_t>& indices,
         fs::path src_path;
         fs::path dst_path;
         uint64_t item_size = 0;
-        {
+        if (task.is_dir || task.is_first || task.is_last) {
             std::lock_guard<std::mutex> lock(items_mutex_);
             auto& item = items_[task.item_index];
             src_path = item.source;
             dst_path = item.dest;
             item_size = item.size;
+        } else {
+            item_size = items_[task.item_index].size;
         }
 
         if (task.is_dir) {
@@ -486,6 +491,7 @@ CopyStats CopyEngine::run_items(const std::vector<size_t>& indices,
                 std::fclose(current_fp);
                 current_fp = nullptr;
             }
+            current_file_written = 0;
             std::error_code ec;
             auto parent = dst_path.parent_path();
             if (!parent.empty()) {
@@ -507,16 +513,10 @@ CopyStats CopyEngine::run_items(const std::vector<size_t>& indices,
                 std::lock_guard<std::mutex> lock(items_mutex_);
                 items_[task.item_index].status = ItemStatus::Copying;
             }
+            emit_progress(0, item_size, src_path.filename().string(), "Copying");
         }
 
-        bool item_failed = false;
-        {
-            std::lock_guard<std::mutex> lock(items_mutex_);
-            item_failed = items_[task.item_index].failed();
-        }
-
-        if (current_fp && current_idx == task.item_index && !item_failed) {
-            uint64_t file_written = 0;
+        if (current_fp && current_idx == task.item_index) {
             if (!task.data.empty()) {
                 size_t written = std::fwrite(task.data.data(), 1, task.data.size(), current_fp);
                 if (written != task.data.size()) {
@@ -531,11 +531,7 @@ CopyStats CopyEngine::run_items(const std::vector<size_t>& indices,
                     return;
                 }
                 bytes_written.fetch_add(written, std::memory_order_relaxed);
-                {
-                    std::lock_guard<std::mutex> lock(items_mutex_);
-                    items_[task.item_index].bytes_copied += written;
-                    file_written = items_[task.item_index].bytes_copied;
-                }
+                current_file_written += written;
             }
 
             if (task.is_last) {
@@ -544,13 +540,19 @@ CopyStats CopyEngine::run_items(const std::vector<size_t>& indices,
                 platform::preserve_metadata(src_path, dst_path);
                 {
                     std::lock_guard<std::mutex> lock(items_mutex_);
+                    items_[task.item_index].bytes_copied = current_file_written;
                     items_[task.item_index].status = ItemStatus::Done;
                     stats_.copied_files++;
                 }
                 files_done.fetch_add(1, std::memory_order_relaxed);
                 emit_progress(item_size, item_size, src_path.filename().string(), "Copying");
             } else {
-                emit_progress(file_written, item_size, src_path.filename().string(), "Copying");
+                auto now_emit = std::chrono::steady_clock::now();
+                if (std::chrono::duration<double, std::milli>(now_emit - last_progress_emit).count() >= 60.0) {
+                    last_progress_emit = now_emit;
+                    std::string fname = items_[task.item_index].source.filename().string();
+                    emit_progress(current_file_written, item_size, fname, "Copying");
+                }
             }
         }
     };
