@@ -43,6 +43,10 @@ fs::path staged_file_path() {
     return get_home_dir() / ".copy-commando-staged.txt";
 }
 
+fs::path recent_destinations_path() {
+    return get_home_dir() / ".copy-commando-destinations.txt";
+}
+
 std::string shell_quote_posix(const std::string& s) {
     std::string out = "'";
     for (char c : s) {
@@ -535,6 +539,50 @@ StagedTransfer load_staged_transfer() {
         if (!line.empty()) st.sources.push_back(line);
     }
     return st;
+}
+
+std::vector<std::string> load_recent_destinations() {
+    std::vector<std::string> list;
+    std::ifstream in(recent_destinations_path());
+    if (!in) return list;
+    std::string line;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) {
+            line.pop_back();
+        }
+        if (!line.empty()) {
+            list.push_back(line);
+        }
+    }
+    return list;
+}
+
+std::vector<std::string> record_recent_destination(const std::string& dest, size_t max_entries) {
+    auto list = load_recent_destinations();
+    if (dest.empty()) return list;
+
+    // Remove existing duplicate and insert at front (MRU)
+    for (auto it = list.begin(); it != list.end(); ) {
+        if (*it == dest) it = list.erase(it);
+        else ++it;
+    }
+    list.insert(list.begin(), dest);
+    if (list.size() > max_entries) {
+        list.resize(max_entries);
+    }
+
+    std::ofstream out(recent_destinations_path());
+    if (out) {
+        for (const auto& item : list) {
+            out << item << "\n";
+        }
+    }
+    return list;
+}
+
+void clear_recent_destinations() {
+    std::error_code ec;
+    fs::remove(recent_destinations_path(), ec);
 }
 
 } // namespace shell

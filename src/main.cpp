@@ -12,7 +12,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "2.1.1";
+constexpr const char* kVersion = "2.1.2";
 
 std::string format_bytes(uint64_t bytes) {
     const char* units[] = {"B", "KB", "MB", "GB", "TB"};

@@ -39,5 +39,10 @@ struct StagedTransfer {
 bool save_staged_transfer(const StagedTransfer& staged);
 StagedTransfer load_staged_transfer();
 
+// Persistent MRU list of previous copy/move destination folders (up to 20 entries)
+std::vector<std::string> load_recent_destinations();
+std::vector<std::string> record_recent_destination(const std::string& dest, size_t max_entries = 20);
+void clear_recent_destinations();
+
 } // namespace shell
 } // namespace copy_commando

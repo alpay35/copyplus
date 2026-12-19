@@ -27,7 +27,7 @@
 
 namespace {
 
-constexpr const char* kAppTitle = "Copy Commando 2.1.1";
+constexpr const char* kAppTitle = "Copy Commando 2.1.2";
 
 std::string format_bytes(uint64_t bytes) {
     const char* units[] = {"B", "KB", "MB", "GB", "TB"};
@@ -273,6 +273,7 @@ void draw_status_pill(copy_commando::ItemStatus st, bool dark) {
 struct AppState {
     std::vector<std::string> sources;
     char dest_buf[2048]{0};
+    std::vector<std::string> recent_destinations;
 
     int operation_idx{0};   // 0=Copy, 1=Move
     int verify_idx{1};      // 0=Off, 1=CRC32, 2=SHA-256
@@ -360,6 +361,7 @@ struct AppState {
                 error_banner = "Please select a destination folder.";
                 return;
             }
+            recent_destinations = copy_commando::shell::record_recent_destination(dest_str);
         } else if (!engine) {
             return;
         }
@@ -508,6 +510,7 @@ int main(int argc, char* argv[]) {
     AppState app;
     g_app = &app;
     app.ctx_menu_installed = copy_commando::shell::is_context_menu_installed();
+    app.recent_destinations = copy_commando::shell::load_recent_destinations();
     apply_modern_theme(app.dark_theme);
 
     // Parse OS context-menu launch arguments:
@@ -634,7 +637,7 @@ int main(int argc, char* argv[]) {
         if (fonts.title) ImGui::PopFont();
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("v2.1.1  •  Fast File Transfer");
+        ImGui::TextDisabled("v2.1.2  •  Fast File Transfer");
 
         float right_controls_w = 345.0f;
         ImGui::SameLine(std::max(300.0f, ImGui::GetWindowContentRegionMax().x - right_controls_w));
@@ -746,13 +749,72 @@ int main(int argc, char* argv[]) {
         ImGui::Text("Destination");
         if (fonts.bold) ImGui::PopFont();
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 115.0f);
-        ImGui::InputTextWithHint("##dest", "Select or type destination folder...", app.dest_buf, sizeof(app.dest_buf));
+
+        float browse_w = 105.0f;
+        float arrow_w = ImGui::GetFrameHeight();
+        float avail_w = ImGui::GetContentRegionAvail().x;
+        float input_w = std::max(140.0f, avail_w - browse_w - arrow_w - ImGui::GetStyle().ItemSpacing.x * 2.0f);
+
+        ImVec2 input_pos = ImGui::GetCursorScreenPos();
+        ImGui::SetNextItemWidth(input_w);
+        ImGui::InputTextWithHint("##dest", "Select recent destination or type folder path...", app.dest_buf, sizeof(app.dest_buf));
+
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ImGui::ArrowButton("##dest_recent_btn", ImGuiDir_Down)) {
+            app.recent_destinations = copy_commando::shell::load_recent_destinations();
+            ImGui::OpenPopup("RecentDestinationsPopup");
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Recent copy & move destinations (%zu)", app.recent_destinations.size());
+        }
+
+        ImGui::SetNextWindowPos(ImVec2(input_pos.x, input_pos.y + ImGui::GetFrameHeight() + 2.0f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(input_w + arrow_w + 4.0f, 0.0f),
+                                            ImVec2(input_w + arrow_w + 4.0f, 260.0f));
+        if (ImGui::BeginPopup("RecentDestinationsPopup")) {
+            if (app.recent_destinations.empty()) {
+                ImGui::TextDisabled("No previous destinations yet.");
+            } else {
+                ImGui::TextDisabled("Recent Destinations");
+                ImGui::Separator();
+                std::string cur_dest(app.dest_buf);
+                std::error_code ec;
+                for (size_t i = 0; i < app.recent_destinations.size(); ++i) {
+                    const auto& d = app.recent_destinations[i];
+                    bool is_sel = (cur_dest == d);
+                    bool exists = std::filesystem::exists(d, ec);
+                    std::string label = exists ? d : (d + "  (offline)");
+                    ImGui::PushID(static_cast<int>(i));
+                    if (!exists) {
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                    }
+                    if (ImGui::Selectable(label.c_str(), is_sel)) {
+                        std::strncpy(app.dest_buf, d.c_str(), sizeof(app.dest_buf) - 1);
+                        app.dest_buf[sizeof(app.dest_buf) - 1] = '\0';
+                        ImGui::CloseCurrentPopup();
+                    }
+                    if (!exists) {
+                        ImGui::PopStyleColor();
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::Separator();
+                if (ImGui::Selectable("Clear Recent History")) {
+                    copy_commando::shell::clear_recent_destinations();
+                    app.recent_destinations.clear();
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            ImGui::EndPopup();
+        }
+
         ImGui::SameLine();
-        if (ImGui::Button("Browse...", ImVec2(105.0f, 0.0f))) {
+        if (ImGui::Button("Browse...", ImVec2(browse_w, 0.0f))) {
             nfdchar_t* out_path = nullptr;
             if (NFD_PickFolder(&out_path, nullptr) == NFD_OKAY && out_path) {
                 std::strncpy(app.dest_buf, out_path, sizeof(app.dest_buf) - 1);
+                app.dest_buf[sizeof(app.dest_buf) - 1] = '\0';
+                app.recent_destinations = copy_commando::shell::record_recent_destination(out_path);
                 NFD_FreePath(out_path);
             }
         }
