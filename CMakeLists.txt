@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(copy-commando VERSION 2.0.0 LANGUAGES C CXX)
+project(copy-commando VERSION 2.1.0 LANGUAGES C CXX)
 if(APPLE)
     enable_language(OBJC)
 endif()
@@ -17,9 +17,14 @@ add_library(copy_commando_core STATIC
     src/copy_engine.cpp
     src/crc32.cpp
     src/sha256.cpp
+    src/shell_integration.cpp
 )
 target_include_directories(copy_commando_core PUBLIC src)
 target_link_libraries(copy_commando_core PUBLIC Threads::Threads)
+
+if(WIN32)
+    target_link_libraries(copy_commando_core PUBLIC advapi32 shell32)
+endif()
 
 if(MSVC)
     target_compile_options(copy_commando_core PRIVATE /W4 /O2)

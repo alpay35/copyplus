@@ -1,4 +1,5 @@
 #include "copy_engine.h"
+#include "shell_integration.h"
 
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -25,7 +26,7 @@
 
 namespace {
 
-constexpr const char* kAppTitle = "Copy Commando 2.0";
+constexpr const char* kAppTitle = "Copy Commando 2.1";
 
 std::string format_bytes(uint64_t bytes) {
     const char* units[] = {"B", "KB", "MB", "GB", "TB"};
@@ -63,51 +64,215 @@ std::string to_lower_copy(const std::string& s) {
     return out;
 }
 
+struct FontSet {
+    ImFont* regular{nullptr};
+    ImFont* bold{nullptr};
+    ImFont* title{nullptr};
+};
+
+FontSet load_modern_fonts(ImGuiIO& io, float dpi_scale) {
+    FontSet fonts;
+    if (dpi_scale < 1.0f) dpi_scale = 1.0f;
+
+    // Glyph ranges: Basic Latin + Latin-1 Supplement + Latin Extended-A/B (Turkish ğĞüÜşŞıİöÖçÇ, European, symbols)
+    static const ImWchar kGlyphRanges[] = {
+        0x0020, 0x00FF, // Basic Latin + Latin-1 Supplement
+        0x0100, 0x024F, // Latin Extended-A & B (Turkish, Central/Eastern European)
+        0x2000, 0x206F, // General Punctuation (em-dash, bullet, ellipsis)
+        0x2190, 0x21FF, // Arrows
+        0,
+    };
+
+    const std::vector<std::string> regular_candidates = {
+#ifdef __APPLE__
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/SFNSRounded.ttf",
+        "/System/Library/Fonts/HelveticaNeue.ttc",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+#elif defined(_WIN32)
+        "C:\\Windows\\Fonts\\segoeui.ttf",
+        "C:\\Windows\\Fonts\\arial.ttf",
+        "C:\\Windows\\Fonts\\calibri.ttf",
+#else
+        "/usr/share/fonts/truetype/inter/Inter-Regular.ttf",
+        "/usr/share/fonts/opentype/inter/Inter-Regular.otf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+#endif
+    };
+
+    const std::vector<std::string> bold_candidates = {
+#ifdef __APPLE__
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+#elif defined(_WIN32)
+        "C:\\Windows\\Fonts\\segoeuib.ttf",
+        "C:\\Windows\\Fonts\\arialbd.ttf",
+#else
+        "/usr/share/fonts/truetype/inter/Inter-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+#endif
+    };
+
+    auto find_first = [](const std::vector<std::string>& list) -> std::string {
+        std::error_code ec;
+        for (const auto& p : list) {
+            if (std::filesystem::exists(p, ec)) return p;
+        }
+        return {};
+    };
+
+    std::string reg_path = find_first(regular_candidates);
+    std::string bold_path = find_first(bold_candidates);
+    if (bold_path.empty()) bold_path = reg_path;
+
+    ImFontConfig cfg;
+    cfg.OversampleH = 2;
+    cfg.OversampleV = 2;
+    cfg.PixelSnapH = true;
+
+    if (!reg_path.empty()) {
+        fonts.regular = io.Fonts->AddFontFromFileTTF(reg_path.c_str(), 15.5f * dpi_scale, &cfg, kGlyphRanges);
+        fonts.bold = io.Fonts->AddFontFromFileTTF(bold_path.c_str(), 15.5f * dpi_scale, &cfg, kGlyphRanges);
+        fonts.title = io.Fonts->AddFontFromFileTTF(bold_path.c_str(), 21.0f * dpi_scale, &cfg, kGlyphRanges);
+        io.FontGlobalScale = 1.0f / dpi_scale;
+    } else {
+        io.Fonts->AddFontDefault();
+        io.FontGlobalScale = 1.05f;
+    }
+
+    return fonts;
+}
+
 void apply_modern_theme(bool dark) {
+    ImGuiStyle& style = ImGui::GetStyle();
     if (dark) {
         ImGui::StyleColorsDark();
     } else {
         ImGui::StyleColorsLight();
     }
 
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 8.0f;
-    style.FrameRounding = 6.0f;
-    style.ChildRounding = 6.0f;
-    style.PopupRounding = 6.0f;
-    style.ScrollbarRounding = 6.0f;
-    style.GrabRounding = 6.0f;
-    style.TabRounding = 6.0f;
-    style.WindowPadding = ImVec2(14.0f, 12.0f);
-    style.FramePadding = ImVec2(10.0f, 6.0f);
-    style.ItemSpacing = ImVec2(8.0f, 7.0f);
+    // Modern 2026 geometry & spacing
+    style.WindowRounding = 10.0f;
+    style.FrameRounding = 8.0f;
+    style.ChildRounding = 10.0f;
+    style.PopupRounding = 8.0f;
+    style.ScrollbarRounding = 8.0f;
+    style.GrabRounding = 8.0f;
+    style.TabRounding = 8.0f;
+    style.WindowBorderSize = 0.0f;
+    style.ChildBorderSize = 1.0f;
+    style.FrameBorderSize = 1.0f;
+    style.PopupBorderSize = 1.0f;
+    style.WindowPadding = ImVec2(18.0f, 16.0f);
+    style.FramePadding = ImVec2(11.0f, 7.0f);
+    style.CellPadding = ImVec2(10.0f, 6.0f);
+    style.ItemSpacing = ImVec2(10.0f, 8.0f);
+    style.ScrollbarSize = 11.0f;
 
+    ImVec4* c = style.Colors;
     if (dark) {
-        ImVec4* c = style.Colors;
-        c[ImGuiCol_WindowBg] = ImVec4(0.10f, 0.11f, 0.14f, 1.00f);
-        c[ImGuiCol_ChildBg] = ImVec4(0.13f, 0.15f, 0.19f, 1.00f);
-        c[ImGuiCol_FrameBg] = ImVec4(0.17f, 0.19f, 0.24f, 1.00f);
-        c[ImGuiCol_FrameBgHovered] = ImVec4(0.22f, 0.25f, 0.31f, 1.00f);
-        c[ImGuiCol_FrameBgActive] = ImVec4(0.25f, 0.29f, 0.36f, 1.00f);
-        c[ImGuiCol_Button] = ImVec4(0.20f, 0.24f, 0.31f, 1.00f);
-        c[ImGuiCol_ButtonHovered] = ImVec4(0.26f, 0.32f, 0.42f, 1.00f);
-        c[ImGuiCol_ButtonActive] = ImVec4(0.18f, 0.22f, 0.29f, 1.00f);
-        c[ImGuiCol_Header] = ImVec4(0.19f, 0.23f, 0.30f, 1.00f);
-        c[ImGuiCol_HeaderHovered] = ImVec4(0.24f, 0.30f, 0.40f, 1.00f);
-        c[ImGuiCol_PlotHistogram] = ImVec4(0.23f, 0.57f, 0.96f, 1.00f);
-        c[ImGuiCol_PlotLines] = ImVec4(0.27f, 0.78f, 0.56f, 1.00f);
-        c[ImGuiCol_TableHeaderBg] = ImVec4(0.16f, 0.18f, 0.23f, 1.00f);
-        c[ImGuiCol_TableRowBgAlt] = ImVec4(0.14f, 0.16f, 0.20f, 0.50f);
-        c[ImGuiCol_Border] = ImVec4(0.22f, 0.25f, 0.31f, 0.75f);
+        // Obsidian + Indigo/Emerald modern dark palette
+        c[ImGuiCol_Text] = ImVec4(0.91f, 0.93f, 0.96f, 1.00f);
+        c[ImGuiCol_TextDisabled] = ImVec4(0.54f, 0.59f, 0.66f, 1.00f);
+        c[ImGuiCol_WindowBg] = ImVec4(0.055f, 0.067f, 0.090f, 1.00f);       // #0E1117
+        c[ImGuiCol_ChildBg] = ImVec4(0.086f, 0.106f, 0.137f, 1.00f);        // #161B23
+        c[ImGuiCol_PopupBg] = ImVec4(0.102f, 0.122f, 0.161f, 0.98f);        // #1A1F29
+        c[ImGuiCol_Border] = ImVec4(0.188f, 0.216f, 0.263f, 0.90f);         // #303743
+        c[ImGuiCol_BorderShadow] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+        c[ImGuiCol_FrameBg] = ImVec4(0.118f, 0.141f, 0.184f, 1.00f);        // #1E242F
+        c[ImGuiCol_FrameBgHovered] = ImVec4(0.157f, 0.188f, 0.243f, 1.00f);
+        c[ImGuiCol_FrameBgActive] = ImVec4(0.184f, 0.224f, 0.294f, 1.00f);
+        c[ImGuiCol_Button] = ImVec4(0.141f, 0.169f, 0.220f, 1.00f);
+        c[ImGuiCol_ButtonHovered] = ImVec4(0.196f, 0.235f, 0.306f, 1.00f);
+        c[ImGuiCol_ButtonActive] = ImVec4(0.125f, 0.153f, 0.200f, 1.00f);
+        c[ImGuiCol_Header] = ImVec4(0.157f, 0.204f, 0.290f, 1.00f);
+        c[ImGuiCol_HeaderHovered] = ImVec4(0.208f, 0.282f, 0.412f, 1.00f);
+        c[ImGuiCol_HeaderActive] = ImVec4(0.231f, 0.510f, 0.965f, 0.85f);
+        c[ImGuiCol_Separator] = ImVec4(0.188f, 0.216f, 0.263f, 0.80f);
+        c[ImGuiCol_CheckMark] = ImVec4(0.231f, 0.510f, 0.965f, 1.00f);
+        c[ImGuiCol_PlotHistogram] = ImVec4(0.231f, 0.510f, 0.965f, 1.00f);  // Indigo-Blue #3B82F6
+        c[ImGuiCol_PlotLines] = ImVec4(0.063f, 0.725f, 0.506f, 1.00f);      // Emerald #10B981
+        c[ImGuiCol_TableHeaderBg] = ImVec4(0.110f, 0.133f, 0.173f, 1.00f);
+        c[ImGuiCol_TableBorderStrong] = ImVec4(0.188f, 0.216f, 0.263f, 1.00f);
+        c[ImGuiCol_TableBorderLight] = ImVec4(0.145f, 0.169f, 0.212f, 0.70f);
+        c[ImGuiCol_TableRowBg] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+        c[ImGuiCol_TableRowBgAlt] = ImVec4(0.106f, 0.129f, 0.169f, 0.45f);
+        c[ImGuiCol_ScrollbarBg] = ImVec4(0.07f, 0.08f, 0.11f, 0.60f);
+        c[ImGuiCol_ScrollbarGrab] = ImVec4(0.25f, 0.29f, 0.36f, 1.00f);
+        c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.35f, 0.40f, 0.49f, 1.00f);
+    } else {
+        // Modern Light (macOS Sonoma / Windows 11 Mica inspired)
+        c[ImGuiCol_Text] = ImVec4(0.122f, 0.137f, 0.157f, 1.00f);           // #1F2328
+        c[ImGuiCol_TextDisabled] = ImVec4(0.396f, 0.427f, 0.463f, 1.00f);   // #656D76
+        c[ImGuiCol_WindowBg] = ImVec4(0.957f, 0.965f, 0.976f, 1.00f);       // #F4F6F9
+        c[ImGuiCol_ChildBg] = ImVec4(1.000f, 1.000f, 1.000f, 1.00f);        // #FFFFFF
+        c[ImGuiCol_PopupBg] = ImVec4(1.000f, 1.000f, 1.000f, 0.98f);
+        c[ImGuiCol_Border] = ImVec4(0.816f, 0.843f, 0.871f, 1.00f);         // #D0D7DE
+        c[ImGuiCol_FrameBg] = ImVec4(0.965f, 0.973f, 0.980f, 1.00f);
+        c[ImGuiCol_FrameBgHovered] = ImVec4(0.918f, 0.933f, 0.949f, 1.00f);
+        c[ImGuiCol_FrameBgActive] = ImVec4(0.878f, 0.902f, 0.929f, 1.00f);
+        c[ImGuiCol_Button] = ImVec4(0.945f, 0.957f, 0.969f, 1.00f);
+        c[ImGuiCol_ButtonHovered] = ImVec4(0.886f, 0.910f, 0.937f, 1.00f);
+        c[ImGuiCol_ButtonActive] = ImVec4(0.835f, 0.867f, 0.902f, 1.00f);
+        c[ImGuiCol_Header] = ImVec4(0.878f, 0.925f, 0.988f, 1.00f);
+        c[ImGuiCol_HeaderHovered] = ImVec4(0.800f, 0.882f, 0.984f, 1.00f);
+        c[ImGuiCol_HeaderActive] = ImVec4(0.145f, 0.388f, 0.922f, 0.25f);
+        c[ImGuiCol_Separator] = ImVec4(0.847f, 0.871f, 0.894f, 1.00f);
+        c[ImGuiCol_PlotHistogram] = ImVec4(0.145f, 0.388f, 0.922f, 1.00f);  // #2563EB
+        c[ImGuiCol_PlotLines] = ImVec4(0.020f, 0.588f, 0.412f, 1.00f);      // #059669
+        c[ImGuiCol_TableHeaderBg] = ImVec4(0.957f, 0.965f, 0.976f, 1.00f);
+        c[ImGuiCol_TableBorderStrong] = ImVec4(0.816f, 0.843f, 0.871f, 1.00f);
+        c[ImGuiCol_TableBorderLight] = ImVec4(0.898f, 0.914f, 0.929f, 1.00f);
+        c[ImGuiCol_TableRowBgAlt] = ImVec4(0.976f, 0.980f, 0.988f, 1.00f);
     }
 }
 
+ImVec4 status_color(copy_commando::ItemStatus st, bool dark) {
+    using namespace copy_commando;
+    switch (st) {
+        case ItemStatus::Done:
+        case ItemStatus::Verified:
+            return dark ? ImVec4(0.063f, 0.725f, 0.506f, 1.0f) : ImVec4(0.020f, 0.588f, 0.412f, 1.0f);
+        case ItemStatus::Copying:
+        case ItemStatus::Verifying:
+            return dark ? ImVec4(0.220f, 0.741f, 0.973f, 1.0f) : ImVec4(0.012f, 0.412f, 0.631f, 1.0f);
+        case ItemStatus::Skipped:
+        case ItemStatus::Canceled:
+            return dark ? ImVec4(0.961f, 0.620f, 0.043f, 1.0f) : ImVec4(0.706f, 0.325f, 0.035f, 1.0f);
+        case ItemStatus::Failed:
+        case ItemStatus::HashMismatch:
+            return dark ? ImVec4(0.957f, 0.247f, 0.369f, 1.0f) : ImVec4(0.882f, 0.114f, 0.282f, 1.0f);
+        case ItemStatus::Queued:
+        default:
+            return dark ? ImVec4(0.580f, 0.639f, 0.722f, 1.0f) : ImVec4(0.392f, 0.455f, 0.545f, 1.0f);
+    }
+}
+
+void draw_status_pill(copy_commando::ItemStatus st, bool dark) {
+    ImVec4 col = status_color(st, dark);
+    ImVec4 bg = ImVec4(col.x, col.y, col.z, dark ? 0.18f : 0.14f);
+    ImGui::PushStyleColor(ImGuiCol_Button, bg);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, bg);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, bg);
+    ImGui::PushStyleColor(ImGuiCol_Text, col);
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(col.x, col.y, col.z, 0.45f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 2.0f));
+    ImGui::SmallButton(copy_commando::item_status_label(st));
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(5);
+}
+
 struct AppState {
-    // User inputs
     std::vector<std::string> sources;
     char dest_buf[2048]{0};
 
-    // Options
     int operation_idx{0};   // 0=Copy, 1=Move
     int verify_idx{1};      // 0=Off, 1=CRC32, 2=SHA-256
     int mode_idx{0};        // 0=Auto, 1=Sync, 2=Async
@@ -115,25 +280,23 @@ struct AppState {
     int buffer_idx{0};      // 0=64KB, 1=256KB, 2=1MB, 3=4MB
     bool dark_theme{true};
     bool show_queue{true};
+    bool ctx_menu_installed{false};
 
-    // Queue filter
-    int filter_idx{0};      // 0=All, 1=Active, 2=Done, 3=Failed, 4=Skipped
+    int filter_idx{0};
     char search_buf[256]{0};
 
-    // Engine & background worker
     std::shared_ptr<copy_commando::CopyEngine> engine;
     std::thread worker;
     std::atomic<bool> running{false};
     std::atomic<bool> has_run{false};
 
-    // Thread-safe live progress & status
     std::mutex ui_mutex;
     copy_commando::ProgressSnapshot progress;
     copy_commando::CopyStats last_stats;
     std::string status_banner{"Ready — drag & drop files/folders or click Add"};
+    std::string toast_banner;
     std::string error_banner;
 
-    // Throughput tracking
     std::chrono::steady_clock::time_point run_start;
     std::chrono::steady_clock::time_point last_sample_time;
     uint64_t last_sample_bytes{0};
@@ -141,7 +304,6 @@ struct AppState {
     std::array<float, 120> speed_history{};
     size_t speed_history_offset{0};
 
-    // Cached items snapshot for table
     std::vector<copy_commando::CopyItem> cached_items;
     std::chrono::steady_clock::time_point last_items_refresh;
 
@@ -200,6 +362,7 @@ struct AppState {
         }
 
         error_banner.clear();
+        toast_banner.clear();
         speed_history.fill(0.0f);
         speed_history_offset = 0;
         current_mbps = 0.0;
@@ -278,30 +441,24 @@ void glfw_error_callback(int error, const char* description) {
     std::fprintf(stderr, "GLFW Error %d: %s\n", error, description);
 }
 
-ImVec4 status_color(copy_commando::ItemStatus st, bool dark) {
-    using namespace copy_commando;
-    switch (st) {
-        case ItemStatus::Done:
-        case ItemStatus::Verified:
-            return dark ? ImVec4(0.28f, 0.84f, 0.55f, 1.0f) : ImVec4(0.08f, 0.55f, 0.28f, 1.0f);
-        case ItemStatus::Copying:
-        case ItemStatus::Verifying:
-            return dark ? ImVec4(0.32f, 0.68f, 1.00f, 1.0f) : ImVec4(0.10f, 0.42f, 0.82f, 1.0f);
-        case ItemStatus::Skipped:
-        case ItemStatus::Canceled:
-            return dark ? ImVec4(0.95f, 0.74f, 0.28f, 1.0f) : ImVec4(0.75f, 0.48f, 0.05f, 1.0f);
-        case ItemStatus::Failed:
-        case ItemStatus::HashMismatch:
-            return dark ? ImVec4(0.96f, 0.36f, 0.36f, 1.0f) : ImVec4(0.78f, 0.14f, 0.14f, 1.0f);
-        case ItemStatus::Queued:
-        default:
-            return dark ? ImVec4(0.65f, 0.69f, 0.76f, 1.0f) : ImVec4(0.42f, 0.45f, 0.50f, 1.0f);
-    }
-}
-
 } // namespace
 
 int main(int argc, char* argv[]) {
+    // Handle headless context menu install/uninstall flags immediately
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--install-context-menu") {
+            auto res = copy_commando::shell::install_context_menu({});
+            std::printf("%s\n", res.message.c_str());
+            return res.ok ? 0 : 1;
+        }
+        if (a == "--uninstall-context-menu") {
+            auto res = copy_commando::shell::uninstall_context_menu();
+            std::printf("%s\n", res.message.c_str());
+            return res.ok ? 0 : 1;
+        }
+    }
+
     glfwSetErrorCallback(glfw_error_callback);
     if (!glfwInit()) {
         return 1;
@@ -315,13 +472,15 @@ int main(int argc, char* argv[]) {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+    glfwWindowHint(GLFW_COCOA_RETINA_FRAMEBUFFER, GLFW_TRUE);
 #else
     const char* glsl_version = "#version 130";
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 #endif
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
 
-    GLFWwindow* window = glfwCreateWindow(960, 720, kAppTitle, nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(1040, 760, kAppTitle, nullptr, nullptr);
     if (!window) {
         NFD_Quit();
         glfwTerminate();
@@ -330,23 +489,71 @@ int main(int argc, char* argv[]) {
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
 
+    float xscale = 1.0f, yscale = 1.0f;
+    glfwGetWindowContentScale(window, &xscale, &yscale);
+    float dpi_scale = std::max(xscale, yscale);
+
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = nullptr; // Keep workspace clean
+    io.IniFilename = nullptr;
+
+    FontSet fonts = load_modern_fonts(io, dpi_scale);
 
     AppState app;
     g_app = &app;
+    app.ctx_menu_installed = copy_commando::shell::is_context_menu_installed();
     apply_modern_theme(app.dark_theme);
 
-    // Optional CLI args pre-fill GUI sources/destination
-    if (argc >= 2) {
-        for (int i = 1; i < argc; ++i) {
-            if (i + 1 == argc && argc >= 3) {
-                std::strncpy(app.dest_buf, argv[i], sizeof(app.dest_buf) - 1);
+    // Parse OS context-menu launch arguments:
+    //   --action copy <paths...>   (opens GUI with sources prefilled + stages for Paste Here)
+    //   --action move <paths...>   (opens GUI with Move selected + stages for Paste Here)
+    //   --paste <dest_folder>      (loads staged sources and fills destination)
+    bool paste_mode = false;
+    bool action_mode = false;
+    std::vector<std::string> raw_paths;
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--action" && i + 1 < argc) {
+            std::string act = argv[++i];
+            app.operation_idx = (act == "move") ? 1 : 0;
+            action_mode = true;
+        } else if (a == "--paste" && i + 1 < argc) {
+            std::string dst = argv[++i];
+            std::strncpy(app.dest_buf, dst.c_str(), sizeof(app.dest_buf) - 1);
+            paste_mode = true;
+        } else if (!a.empty() && a[0] != '-') {
+            raw_paths.push_back(a);
+        }
+    }
+
+    if (paste_mode) {
+        auto staged = copy_commando::shell::load_staged_transfer();
+        app.operation_idx = staged.is_move ? 1 : 0;
+        for (const auto& s : staged.sources) {
+            app.add_source_unique(s);
+        }
+        if (!staged.sources.empty()) {
+            app.toast_banner = "Loaded " + std::to_string(staged.sources.size()) +
+                               " staged item(s) for " + (staged.is_move ? "Move" : "Copy") +
+                               ". Click Start to begin.";
+        }
+    } else if (action_mode) {
+        for (const auto& p : raw_paths) {
+            app.add_source_unique(p);
+        }
+        if (!app.sources.empty()) {
+            copy_commando::shell::save_staged_transfer({app.operation_idx == 1, app.sources});
+            app.toast_banner = "Staged " + std::to_string(app.sources.size()) +
+                               " item(s). Pick a destination here, or right-click any folder -> Paste with Copy Commando.";
+        }
+    } else if (!raw_paths.empty()) {
+        for (size_t i = 0; i < raw_paths.size(); ++i) {
+            if (i + 1 == raw_paths.size() && raw_paths.size() >= 2) {
+                std::strncpy(app.dest_buf, raw_paths[i].c_str(), sizeof(app.dest_buf) - 1);
             } else {
-                app.add_source_unique(argv[i]);
+                app.add_source_unique(raw_paths[i]);
             }
         }
     }
@@ -359,7 +566,6 @@ int main(int argc, char* argv[]) {
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
 
-        // Update throughput sample every 250ms while running
         auto now = std::chrono::steady_clock::now();
         if (app.running.load()) {
             double dt = std::chrono::duration<double>(now - app.last_sample_time).count();
@@ -379,7 +585,6 @@ int main(int argc, char* argv[]) {
                 app.speed_history_offset = (app.speed_history_offset + 1) % app.speed_history.size();
             }
 
-            // Refresh table snapshot periodically (every 200ms)
             double items_dt = std::chrono::duration<double>(now - app.last_items_refresh).count();
             if (items_dt >= 0.2 && app.engine) {
                 auto snap = app.engine->items_snapshot();
@@ -406,11 +611,35 @@ int main(int argc, char* argv[]) {
         bool is_running = app.running.load();
 
         // === HEADER BAR ===
-        ImGui::Text("COPY COMMANDO");
+        if (fonts.title) ImGui::PushFont(fonts.title);
+        ImGui::Text("Copy Commando");
+        if (fonts.title) ImGui::PopFont();
         ImGui::SameLine();
-        ImGui::TextDisabled("v2.0  |  High-Speed File Transfer");
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 190.0f);
-        if (ImGui::Button(app.show_queue ? "Compact View" : "Expanded View")) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("v2.1  •  Fast File Transfer");
+
+        float right_controls_w = 345.0f;
+        ImGui::SameLine(std::max(300.0f, ImGui::GetWindowContentRegionMax().x - right_controls_w));
+
+        if (app.ctx_menu_installed) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.063f, 0.725f, 0.506f, 1.0f));
+        }
+        if (ImGui::Button(app.ctx_menu_installed ? "Context Menu: ON" : "+ Context Menu")) {
+            auto res = app.ctx_menu_installed
+                           ? copy_commando::shell::uninstall_context_menu()
+                           : copy_commando::shell::install_context_menu({});
+            app.ctx_menu_installed = copy_commando::shell::is_context_menu_installed();
+            app.toast_banner = res.message;
+        }
+        if (app.ctx_menu_installed) {
+            ImGui::PopStyleColor();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Install or remove OS right-click menu (Windows Explorer / macOS Finder / Linux)");
+        }
+
+        ImGui::SameLine();
+        if (ImGui::Button(app.show_queue ? "Compact" : "Expanded")) {
             app.show_queue = !app.show_queue;
         }
         ImGui::SameLine();
@@ -418,12 +647,17 @@ int main(int argc, char* argv[]) {
             app.dark_theme = !app.dark_theme;
             apply_modern_theme(app.dark_theme);
         }
+
+        ImGui::Spacing();
         ImGui::Separator();
+        ImGui::Spacing();
 
         // === SOURCE & DESTINATION CARD ===
         ImGui::BeginDisabled(is_running);
 
-        ImGui::Text("Sources (%zu)  ", app.sources.size());
+        if (fonts.bold) ImGui::PushFont(fonts.bold);
+        ImGui::Text("Sources (%zu)", app.sources.size());
+        if (fonts.bold) ImGui::PopFont();
         ImGui::SameLine();
         if (ImGui::SmallButton("+ Add Files")) {
             const nfdpathset_t* out_paths = nullptr;
@@ -453,11 +687,11 @@ int main(int argc, char* argv[]) {
             app.sources.clear();
         }
         ImGui::SameLine();
-        ImGui::TextDisabled("(or drag & drop files/folders anywhere)");
+        ImGui::TextDisabled("Drag & drop files/folders anywhere (right-click items for options)");
 
-        ImGui::BeginChild("SourcesList", ImVec2(0, 74.0f), true);
+        ImGui::BeginChild("SourcesList", ImVec2(0, 80.0f), true);
         if (app.sources.empty()) {
-            ImGui::TextDisabled("No sources added yet. Drag & drop files/folders here or use + Add Files / + Add Folder.");
+            ImGui::TextDisabled("No sources added yet. Drop files or folders here, or use + Add Files / + Add Folder.");
         } else {
             int remove_idx = -1;
             for (int i = 0; i < static_cast<int>(app.sources.size()); ++i) {
@@ -466,7 +700,20 @@ int main(int argc, char* argv[]) {
                     remove_idx = i;
                 }
                 ImGui::SameLine();
-                ImGui::TextUnformatted(app.sources[i].c_str());
+                ImGui::Selectable(app.sources[i].c_str(), false);
+                if (ImGui::BeginPopupContextItem("SrcCtx")) {
+                    if (ImGui::MenuItem("Copy Path")) {
+                        ImGui::SetClipboardText(app.sources[i].c_str());
+                    }
+                    if (ImGui::MenuItem("Reveal in File Manager")) {
+                        copy_commando::shell::reveal_in_file_manager(app.sources[i]);
+                    }
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Remove")) {
+                        remove_idx = i;
+                    }
+                    ImGui::EndPopup();
+                }
                 ImGui::PopID();
             }
             if (remove_idx >= 0) {
@@ -475,14 +722,16 @@ int main(int argc, char* argv[]) {
         }
         ImGui::EndChild();
 
-        // Destination Row
+        ImGui::Spacing();
         ImGui::AlignTextToFramePadding();
-        ImGui::Text("Destination:");
+        if (fonts.bold) ImGui::PushFont(fonts.bold);
+        ImGui::Text("Destination");
+        if (fonts.bold) ImGui::PopFont();
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 105.0f);
-        ImGui::InputText("##dest", app.dest_buf, sizeof(app.dest_buf));
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 115.0f);
+        ImGui::InputTextWithHint("##dest", "Select or type destination folder...", app.dest_buf, sizeof(app.dest_buf));
         ImGui::SameLine();
-        if (ImGui::Button("Browse...", ImVec2(95.0f, 0.0f))) {
+        if (ImGui::Button("Browse...", ImVec2(105.0f, 0.0f))) {
             nfdchar_t* out_path = nullptr;
             if (NFD_PickFolder(&out_path, nullptr) == NFD_OKAY && out_path) {
                 std::strncpy(app.dest_buf, out_path, sizeof(app.dest_buf) - 1);
@@ -497,19 +746,19 @@ int main(int argc, char* argv[]) {
         const char* exist_items[] = {"Overwrite", "If Newer", "Skip", "Rename"};
         const char* buf_items[] = {"64 KB", "256 KB", "1 MB", "4 MB"};
 
-        ImGui::SetNextItemWidth(90.0f);
+        ImGui::SetNextItemWidth(92.0f);
         ImGui::Combo("Action", &app.operation_idx, op_items, IM_ARRAYSIZE(op_items));
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(100.0f);
+        ImGui::SetNextItemWidth(105.0f);
         ImGui::Combo("Verify", &app.verify_idx, verify_items, IM_ARRAYSIZE(verify_items));
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(90.0f);
+        ImGui::SetNextItemWidth(92.0f);
         ImGui::Combo("Mode", &app.mode_idx, mode_items, IM_ARRAYSIZE(mode_items));
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(115.0f);
+        ImGui::SetNextItemWidth(120.0f);
         ImGui::Combo("On Exist", &app.on_exist_idx, exist_items, IM_ARRAYSIZE(exist_items));
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(85.0f);
+        ImGui::SetNextItemWidth(90.0f);
         ImGui::Combo("Buffer", &app.buffer_idx, buf_items, IM_ARRAYSIZE(buf_items));
 
         ImGui::EndDisabled();
@@ -517,24 +766,29 @@ int main(int argc, char* argv[]) {
         // === ACTION CONTROLS ===
         ImGui::Spacing();
         ImGui::BeginDisabled(is_running);
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.90f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.60f, 0.98f, 1.0f));
-        if (ImGui::Button(app.operation_idx == 1 ? "Start Move" : "Start Copy", ImVec2(125.0f, 32.0f))) {
+        ImVec4 accent = app.dark_theme ? ImVec4(0.231f, 0.510f, 0.965f, 1.0f)
+                                       : ImVec4(0.145f, 0.388f, 0.922f, 1.0f);
+        ImVec4 accent_hov = app.dark_theme ? ImVec4(0.376f, 0.647f, 0.980f, 1.0f)
+                                           : ImVec4(0.231f, 0.510f, 0.965f, 1.0f);
+        ImGui::PushStyleColor(ImGuiCol_Button, accent);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accent_hov);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        if (ImGui::Button(app.operation_idx == 1 ? "Start Move" : "Start Copy", ImVec2(132.0f, 34.0f))) {
             app.start_transfer(false);
         }
-        ImGui::PopStyleColor(2);
+        ImGui::PopStyleColor(3);
         ImGui::EndDisabled();
 
         ImGui::SameLine();
         bool can_pause = is_running && app.engine != nullptr;
         bool is_paused = can_pause && app.engine->is_paused();
         ImGui::BeginDisabled(!can_pause);
-        if (ImGui::Button(is_paused ? "Resume" : "Pause", ImVec2(90.0f, 32.0f))) {
+        if (ImGui::Button(is_paused ? "Resume" : "Pause", ImVec2(92.0f, 34.0f))) {
             if (is_paused) app.engine->resume();
             else app.engine->pause();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(90.0f, 32.0f))) {
+        if (ImGui::Button("Cancel", ImVec2(92.0f, 34.0f))) {
             app.engine->cancel();
         }
         ImGui::EndDisabled();
@@ -562,32 +816,35 @@ int main(int argc, char* argv[]) {
 
         ImGui::SameLine();
         ImGui::BeginDisabled(is_running || !has_failed);
-        if (ImGui::Button("Retry Failed", ImVec2(110.0f, 32.0f))) {
+        if (ImGui::Button("Retry Failed", ImVec2(115.0f, 34.0f))) {
             app.start_transfer(true);
         }
         ImGui::EndDisabled();
 
         ImGui::SameLine();
         ImGui::BeginDisabled(is_running || !app.engine || !app.has_run.load());
-        if (ImGui::Button("Export Log", ImVec2(105.0f, 32.0f))) {
+        if (ImGui::Button("Export Log", ImVec2(108.0f, 34.0f))) {
             nfdchar_t* save_path = nullptr;
             nfdfilteritem_t filters[2] = {{"CSV Report", "csv"}, {"Text Report", "txt"}};
             if (NFD_SaveDialog(&save_path, filters, 2, nullptr, "copy-commando-report.csv") == NFD_OKAY && save_path) {
                 std::string sp(save_path);
                 bool is_csv = sp.size() >= 4 && sp.substr(sp.size() - 4) == ".csv";
                 app.engine->export_report(sp, is_csv);
+                app.toast_banner = "Exported report to: " + sp;
                 NFD_FreePath(save_path);
             }
         }
         ImGui::EndDisabled();
 
         if (!err_msg.empty()) {
-            ImGui::TextColored(ImVec4(0.96f, 0.36f, 0.36f, 1.0f), "Error: %s", err_msg.c_str());
+            ImGui::TextColored(ImVec4(0.957f, 0.247f, 0.369f, 1.0f), "Error: %s", err_msg.c_str());
+        } else if (!app.toast_banner.empty()) {
+            ImGui::TextColored(ImVec4(0.063f, 0.725f, 0.506f, 1.0f), "%s", app.toast_banner.c_str());
         }
 
         // === LIVE PROGRESS & SPEED GRAPH CARD ===
         ImGui::Spacing();
-        ImGui::BeginChild("ProgressCard", ImVec2(0, 145.0f), true);
+        ImGui::BeginChild("ProgressCard", ImVec2(0, 152.0f), true);
 
         float file_frac = (prog.current_file_size > 0)
                               ? static_cast<float>(prog.current_file_bytes) / static_cast<float>(prog.current_file_size)
@@ -607,7 +864,7 @@ int main(int argc, char* argv[]) {
         }
 
         char total_overlay[256];
-        std::snprintf(total_overlay, sizeof(total_overlay), "Total: %.1f%%  (%s / %s)  |  %llu / %llu files",
+        std::snprintf(total_overlay, sizeof(total_overlay), "Total: %.1f%%  (%s / %s)  •  %llu / %llu files",
                       total_frac * 100.0f,
                       format_bytes(prog.bytes_written).c_str(),
                       format_bytes(prog.total_bytes).c_str(),
@@ -616,8 +873,8 @@ int main(int argc, char* argv[]) {
 
         float left_w = ImGui::GetContentRegionAvail().x * 0.62f;
         ImGui::BeginGroup();
-        ImGui::ProgressBar(file_frac, ImVec2(left_w, 24.0f), file_overlay);
-        ImGui::ProgressBar(total_frac, ImVec2(left_w, 26.0f), total_overlay);
+        ImGui::ProgressBar(file_frac, ImVec2(left_w, 25.0f), file_overlay);
+        ImGui::ProgressBar(total_frac, ImVec2(left_w, 27.0f), total_overlay);
 
         double elapsed = app.has_run.load()
                              ? (is_running ? std::chrono::duration<double>(now - app.run_start).count()
@@ -632,16 +889,18 @@ int main(int argc, char* argv[]) {
                          : 0.0;
 
         ImGui::Spacing();
-        ImGui::Text("Speed: %.1f MB/s   |   Elapsed: %s   |   ETA: %s   |   Engine: %s",
+        if (fonts.bold) ImGui::PushFont(fonts.bold);
+        ImGui::Text("Speed: %.1f MB/s   •   Elapsed: %s   •   ETA: %s   •   %s",
                     display_mbps,
                     format_duration(elapsed).c_str(),
                     is_running ? format_duration(eta).c_str() : "00:00",
                     st.used_async ? "Async" : "Sync");
-        ImGui::Text("Copied: %llu   Verified: %llu   Skipped: %llu   Failed: %llu",
-                    static_cast<unsigned long long>(st.copied_files),
-                    static_cast<unsigned long long>(st.verified_files),
-                    static_cast<unsigned long long>(st.skipped_files),
-                    static_cast<unsigned long long>(st.failed_files));
+        if (fonts.bold) ImGui::PopFont();
+        ImGui::TextDisabled("Copied: %llu   •   Verified: %llu   •   Skipped: %llu   •   Failed: %llu",
+                            static_cast<unsigned long long>(st.copied_files),
+                            static_cast<unsigned long long>(st.verified_files),
+                            static_cast<unsigned long long>(st.skipped_files),
+                            static_cast<unsigned long long>(st.failed_files));
         ImGui::EndGroup();
 
         ImGui::SameLine();
@@ -658,7 +917,7 @@ int main(int argc, char* argv[]) {
                          nullptr,
                          0.0f,
                          max_val * 1.15f,
-                         ImVec2(ImGui::GetContentRegionAvail().x, 96.0f));
+                         ImVec2(ImGui::GetContentRegionAvail().x, 98.0f));
         ImGui::EndGroup();
 
         ImGui::EndChild();
@@ -671,18 +930,19 @@ int main(int argc, char* argv[]) {
                 if (f > 0) ImGui::SameLine();
                 bool selected = (app.filter_idx == f);
                 if (selected) {
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.90f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_Button, accent);
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
                 }
                 if (ImGui::SmallButton(filter_labels[f])) {
                     app.filter_idx = f;
                 }
                 if (selected) {
-                    ImGui::PopStyleColor();
+                    ImGui::PopStyleColor(2);
                 }
             }
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(220.0f);
-            ImGui::InputTextWithHint("##search", "Search files...", app.search_buf, sizeof(app.search_buf));
+            ImGui::SetNextItemWidth(240.0f);
+            ImGui::InputTextWithHint("##search", "Search queue...", app.search_buf, sizeof(app.search_buf));
 
             std::vector<copy_commando::CopyItem> items_copy;
             {
@@ -697,10 +957,10 @@ int main(int argc, char* argv[]) {
                                         ImGuiTableFlags_SizingStretchProp;
             if (ImGui::BeginTable("QueueTable", 6, tbl_flags, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
                 ImGui::TableSetupScrollFreeze(0, 1);
-                ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 38.0f);
+                ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 40.0f);
                 ImGui::TableSetupColumn("File / Folder", ImGuiTableColumnFlags_WidthStretch, 2.2f);
-                ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 85.0f);
-                ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 82.0f);
+                ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 90.0f);
+                ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 92.0f);
                 ImGui::TableSetupColumn("Hash", ImGuiTableColumnFlags_WidthStretch, 1.1f);
                 ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch, 1.2f);
                 ImGui::TableHeadersRow();
@@ -708,7 +968,6 @@ int main(int argc, char* argv[]) {
                 for (size_t i = 0; i < items_copy.size(); ++i) {
                     const auto& it = items_copy[i];
 
-                    // Apply status filter
                     if (app.filter_idx == 1 &&
                         it.status != copy_commando::ItemStatus::Queued &&
                         it.status != copy_commando::ItemStatus::Copying &&
@@ -733,18 +992,36 @@ int main(int argc, char* argv[]) {
                         continue;
                     }
 
+                    ImGui::PushID(static_cast<int>(i));
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
-                    ImGui::Text("%zu", i + 1);
+                    ImGui::TextDisabled("%zu", i + 1);
 
                     ImGui::TableSetColumnIndex(1);
-                    if (it.is_directory) {
-                        ImGui::Text("[DIR] %s", name.c_str());
-                    } else {
-                        ImGui::TextUnformatted(name.c_str());
+                    std::string label = it.is_directory ? ("[DIR] " + name) : name;
+                    ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_SpanAllColumns);
+                    if (ImGui::BeginPopupContextItem("RowCtx")) {
+                        if (ImGui::MenuItem("Copy Source Path")) {
+                            ImGui::SetClipboardText(it.source.string().c_str());
+                        }
+                        if (ImGui::MenuItem("Copy Destination Path")) {
+                            ImGui::SetClipboardText(it.dest.string().c_str());
+                        }
+                        const std::string& hval = !it.dest_hash.empty() ? it.dest_hash : it.source_hash;
+                        if (!hval.empty() && ImGui::MenuItem("Copy Hash")) {
+                            ImGui::SetClipboardText(hval.c_str());
+                        }
+                        ImGui::Separator();
+                        if (ImGui::MenuItem("Reveal Source in File Manager")) {
+                            copy_commando::shell::reveal_in_file_manager(it.source);
+                        }
+                        if (ImGui::MenuItem("Reveal Destination in File Manager")) {
+                            copy_commando::shell::reveal_in_file_manager(it.dest);
+                        }
+                        ImGui::EndPopup();
                     }
                     if (ImGui::IsItemHovered()) {
-                        ImGui::SetTooltip("Src: %s\nDst: %s",
+                        ImGui::SetTooltip("Src: %s\nDst: %s\n(Right-click for actions)",
                                           it.source.string().c_str(),
                                           it.dest.string().c_str());
                     }
@@ -753,23 +1030,19 @@ int main(int argc, char* argv[]) {
                     ImGui::TextUnformatted(it.is_directory ? "-" : format_bytes(it.size).c_str());
 
                     ImGui::TableSetColumnIndex(3);
-                    ImGui::TextColored(status_color(it.status, app.dark_theme),
-                                       "%s", copy_commando::item_status_label(it.status));
+                    draw_status_pill(it.status, app.dark_theme);
 
                     ImGui::TableSetColumnIndex(4);
                     const std::string& h = !it.dest_hash.empty() ? it.dest_hash : it.source_hash;
                     if (h.size() > 16) {
                         ImGui::Text("%s...", h.substr(0, 16).c_str());
-                        if (ImGui::IsItemHovered()) {
-                            ImGui::SetTooltip("Src: %s\nDst: %s",
-                                              it.source_hash.c_str(), it.dest_hash.c_str());
-                        }
                     } else {
                         ImGui::TextUnformatted(h.empty() ? "-" : h.c_str());
                     }
 
                     ImGui::TableSetColumnIndex(5);
                     ImGui::TextUnformatted(it.error.empty() ? "-" : it.error.c_str());
+                    ImGui::PopID();
                 }
 
                 ImGui::EndTable();
@@ -783,9 +1056,9 @@ int main(int argc, char* argv[]) {
         glfwGetFramebufferSize(window, &display_w, &display_h);
         glViewport(0, 0, display_w, display_h);
         if (app.dark_theme) {
-            glClearColor(0.10f, 0.11f, 0.14f, 1.0f);
+            glClearColor(0.055f, 0.067f, 0.090f, 1.0f);
         } else {
-            glClearColor(0.94f, 0.94f, 0.96f, 1.0f);
+            glClearColor(0.957f, 0.965f, 0.976f, 1.0f);
         }
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

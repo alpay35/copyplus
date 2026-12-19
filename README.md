@@ -1,52 +1,25 @@
 # copy-commando
 
-Fast, cross-platform **TeraCopy-style Desktop UI & CLI** file transfer utility written in C++17 (modernized and ported from the original 2016 Windows/WTL9 project by Manuel Saraiva).
+Fast, cross-platform **TeraCopy-style Desktop UI & CLI** file transfer utility written in C++17 for **Windows x64, macOS (arm64/x64/universal), and Linux x64**.
 
 ## Features
-- **TeraCopy-Style Desktop UI** (`copy-commando-gui.exe` on Windows / `Copy Commando.app` on macOS):
-  - **Drag & Drop** files and folders directly onto the window
-  - **Native OS File & Folder Pickers** (macOS `NSOpenPanel`, Windows `IFileDialog`)
-  - **Dual Progress Bars** (current file + total transfer) and **Live Speed Graph (MB/s)** with ETA
-  - **Pause / Resume / Cancel** live transfer controls
-  - **Retry Failed** button to re-run only failed/mismatched/canceled items
-  - **Filterable & Searchable File Queue Table** (All / Active / Done / Failed / Skipped) + **Compact / Expanded** view toggle
-  - **Dark & Light Themes**
-  - **Export Transfer Log** to `.csv` or `.txt`
+- **Modern TeraCopy-Style Desktop UI** (`copy-commando-gui.exe` / `Copy Commando.app` / `copy-commando-gui`):
+  - **HiDPI / Retina Typography**: Native system sans-serif fonts (SF Pro on macOS, Segoe UI on Windows, Inter/Noto/DejaVu on Linux) with full Turkish & European UTF-8 support
+  - **2026 Dark & Light Themes**: Obsidian/Indigo dark mode and Sonoma/Mica light mode with pill status badges
+  - **All-OS Right-Click Context Menu Integration** (1-click `+ Context Menu` toggle in the header, or `--install-context-menu` / `--uninstall-context-menu`, no admin/root required):
+    - **Windows Explorer**: `Copy with Copy Commando`, `Move with Copy Commando`, `Paste here with Copy Commando`
+    - **macOS Finder**: Quick Actions / Services (`~/Library/Services/*.workflow`)
+    - **Linux**: Nautilus scripts, KDE Dolphin ServiceMenus, and Nemo actions
+  - **In-App Right-Click Context Menu**: Copy source/dest paths, copy hashes, or reveal items in Finder / Explorer / File Manager
+  - **Drag & Drop** + native OS file/folder pickers
+  - **Dual Progress Bars**, **Live Speed Graph (MB/s)**, ETA, **Pause / Resume / Cancel**, **Retry Failed**, filterable/searchable queue, **Compact / Expanded** view, and **CSV/TXT Report Export**
 - **High-Performance Copy Engine**:
-  - **Copy & Move** modes (Move deletes source only after successful copy & optional hash verification)
-  - **Automatic Sync/Async Decision** based on physical disk/volume detection (`Auto` / `Sync` / `Async`)
-  - **Integrity Verification**: Slicing-by-16 **CRC32** and cryptographic **SHA-256** read-back verification
-  - **Collision Policies**: `Overwrite`, `Overwrite if Newer`, `Skip`, `Rename`
-  - **Metadata & Timestamp Preservation**, Windows `\\?\` long path (>260 chars) support, and filesystem preallocation
-
-## CLI Usage
-
-```bash
-copy-commando [options] <source...> <destination>
-```
-
-### Options
-- `-M, --move` — Move files instead of copying
-- `-m, --mode <auto|sync|async>` — Copy mode (default: `auto`)
-- `-v, --verify [crc32|sha256]` — Verify copied files (default: `crc32`)
-- `-e, --on-exist <overwrite|newer|skip|rename>` — Collision policy (default: `overwrite`)
-- `-b, --buffer <KB>` — Read/write buffer size in KB (default: `64`)
-- `-r, --report <path>` — Export transfer report (`.csv` or `.txt`)
-- `-q, --quiet` — Suppress progress output
-
-## Building from Source
-
-```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_GUI=ON
-cmake --build build --config Release --parallel
-```
+  - **Copy & Move** modes with automatic physical disk **Sync/Async** detection
+  - Read-back integrity verification with **CRC32** (slicing-by-16) and **SHA-256**
+  - Collision policies: `Overwrite`, `If Newer`, `Skip`, `Rename`
+  - Metadata/timestamp preservation, Windows `\\?\` long paths (>260 chars), and disk preallocation
 
 ## Releases
-Prebuilt Desktop UI + CLI packages for **Windows x64** and **macOS (arm64, x64, universal)** are published under [GitHub Releases](https://github.com/alpay35/copy-commando/releases).
+Prebuilt Desktop UI + CLI packages for **Windows x64**, **macOS (arm64, x64, universal)**, and **Linux x64** are published under [GitHub Releases](https://github.com/alpay35/copy-commando/releases).
 
 > **macOS note:** Because the `.app` bundle is ad-hoc signed, if macOS Gatekeeper warns on first launch, right-click `Copy Commando.app` → **Open** (or run `xattr -cr "Copy Commando.app"`).
-
----
-
-### Original Project Notes
-The original 2016 Visual Studio 2015 / WTL9 Windows-only source code is preserved under `file_copy/`.

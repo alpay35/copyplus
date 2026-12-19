@@ -1,4 +1,5 @@
 #include "copy_engine.h"
+#include "shell_integration.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -11,7 +12,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "2.0.0";
+constexpr const char* kVersion = "2.1.0";
 
 std::string format_bytes(uint64_t bytes) {
     const char* units[] = {"B", "KB", "MB", "GB", "TB"};
@@ -39,6 +40,8 @@ void print_usage(const char* prog) {
               << "  -b, --buffer <KB>                        Read/write buffer size in KB (default: 64)\n"
               << "  -r, --report <path>                      Export transfer report (.csv or .txt)\n"
               << "  -q, --quiet                              Suppress progress output\n"
+              << "      --install-context-menu               Install OS right-click menu\n"
+              << "      --uninstall-context-menu             Remove OS right-click menu\n"
               << "  -h, --help                               Show this help message\n"
               << "      --version                            Show version information\n";
 }
@@ -60,6 +63,20 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--version") {
             std::cout << "copy-commando " << kVersion << "\n";
             return 0;
+        } else if (arg == "--install-context-menu") {
+            auto gui_path = shell::current_executable_path().parent_path();
+#ifdef _WIN32
+            gui_path /= "copy-commando-gui.exe";
+#else
+            gui_path /= "copy-commando-gui";
+#endif
+            auto res = shell::install_context_menu(std::filesystem::exists(gui_path) ? gui_path : std::filesystem::path{});
+            std::cout << res.message << "\n";
+            return res.ok ? 0 : 1;
+        } else if (arg == "--uninstall-context-menu") {
+            auto res = shell::uninstall_context_menu();
+            std::cout << res.message << "\n";
+            return res.ok ? 0 : 1;
         } else if (arg == "-M" || arg == "--move") {
             options.operation = Operation::Move;
         } else if (arg == "-v" || arg == "--verify") {
