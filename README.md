@@ -21,6 +21,6 @@ Fast, cross-platform **TeraCopy-style Desktop UI & CLI** file transfer utility w
   - Metadata/timestamp preservation, Windows `\\?\` long paths (>260 chars), and disk preallocation
 
 ## Releases
-Prebuilt Desktop UI + CLI packages for **Windows x64**, **macOS (arm64, x64, universal)**, and **Linux x64** are published under [GitHub Releases](https://github.com/alpay35/copy-commando/releases).
+Prebuilt Desktop UI + CLI packages for **Windows x64**, **macOS (arm64, x64, universal)**, and **Linux x64** are published under [GitHub Releases](https://github.com/alpay35/copyplus/releases).
 
 > **macOS note:** Because the `.app` bundle is ad-hoc signed, if macOS Gatekeeper warns on first launch, right-click `CopyPlus.app` → **Open** (or run `xattr -cr "/Applications/CopyPlus.app"`).
