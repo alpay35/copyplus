@@ -132,6 +132,10 @@ public:
     void prepare_multi(const std::vector<std::filesystem::path>& sources,
                        const std::filesystem::path& destination);
 
+    // Dynamically appends new sources to an already-running transfer using the same
+    // destination and operation (Copy/Move). Returns number of files added.
+    size_t enqueue_live(const std::vector<std::filesystem::path>& sources);
+
     // Executes the copy/move (and optional verification). Thread-safe with pause/resume/cancel.
     CopyStats execute(const ProgressCallback& progress_cb = nullptr);
 
@@ -156,16 +160,26 @@ public:
 private:
     void wait_if_paused();
     std::filesystem::path resolve_collision(const std::filesystem::path& dst) const;
+    void scan_sources_into(const std::vector<std::filesystem::path>& sources,
+                           const std::filesystem::path& destination,
+                           bool force_into_dir,
+                           std::vector<CopyItem>& out_items,
+                           std::vector<std::pair<std::filesystem::path, std::filesystem::path>>& out_dirs,
+                           uint64_t& out_files,
+                           uint64_t& out_dirs_count,
+                           uint64_t& out_bytes) const;
     std::string compute_file_hash(const std::filesystem::path& path,
                                   VerifyAlgorithm algo,
                                   bool& ok);
-    CopyStats run_items(const std::vector<size_t>& indices,
+    CopyStats run_items(const std::vector<size_t>& initial_indices,
                         const ProgressCallback& progress_cb);
 
     CopyOptions options_;
     mutable std::mutex items_mutex_;
     std::vector<CopyItem> items_;
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> dirs_for_metadata_;
+    std::vector<size_t> live_pending_indices_;
+    std::filesystem::path active_destination_;
     CopyStats stats_;
 
     std::atomic<bool> paused_{false};

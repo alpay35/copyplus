@@ -27,7 +27,7 @@
 
 namespace {
 
-constexpr const char* kAppTitle = "CopyPlus 2.2.1";
+constexpr const char* kAppTitle = "CopyPlus 2.3";
 
 std::string format_bytes(uint64_t bytes) {
     const char* units[] = {"B", "KB", "MB", "GB", "TB"};
@@ -448,10 +448,28 @@ struct AppState {
 AppState* g_app = nullptr;
 
 void drop_callback(GLFWwindow* /*window*/, int count, const char** paths) {
-    if (!g_app || g_app->running.load()) return;
+    if (!g_app || count <= 0) return;
+
+    std::vector<std::filesystem::path> dropped;
     for (int i = 0; i < count; ++i) {
-        if (paths[i]) {
+        if (paths[i] && paths[i][0] != '\0') {
+            dropped.emplace_back(paths[i]);
             g_app->add_source_unique(paths[i]);
+        }
+    }
+    if (dropped.empty()) return;
+
+    if (g_app->running.load() && g_app->engine) {
+        size_t added = g_app->engine->enqueue_live(dropped);
+        if (added > 0) {
+            auto snap = g_app->engine->items_snapshot();
+            std::lock_guard<std::mutex> lock(g_app->ui_mutex);
+            g_app->cached_items = std::move(snap);
+            g_app->progress.total_files = g_app->engine->stats().total_files;
+            g_app->progress.total_bytes = g_app->engine->stats().total_bytes;
+            g_app->toast_banner = "Added " + std::to_string(added) +
+                                  " file(s) to active " +
+                                  (g_app->operation_idx == 1 ? "Move" : "Copy") + " queue.";
         }
     }
 }
@@ -551,7 +569,26 @@ int main(int argc, char* argv[]) {
 
     auto apply_command = [&](const copy_commando::shell::InstanceCommand& cmd, bool is_incoming) {
         if (app.running.load()) {
-            app.toast_banner = "A transfer is currently in progress. Wait or cancel before starting another.";
+            if ((cmd.kind == "copy" || cmd.kind == "move") && !cmd.paths.empty() && app.engine) {
+                std::vector<std::filesystem::path> dropped;
+                for (const auto& p : cmd.paths) {
+                    dropped.emplace_back(p);
+                    app.add_source_unique(p);
+                }
+                size_t added = app.engine->enqueue_live(dropped);
+                if (added > 0) {
+                    auto snap = app.engine->items_snapshot();
+                    std::lock_guard<std::mutex> lock(app.ui_mutex);
+                    app.cached_items = std::move(snap);
+                    app.progress.total_files = app.engine->stats().total_files;
+                    app.progress.total_bytes = app.engine->stats().total_bytes;
+                    app.toast_banner = "Added " + std::to_string(added) +
+                                       " file(s) to active " +
+                                       (app.operation_idx == 1 ? "Move" : "Copy") + " queue.";
+                }
+            } else {
+                app.toast_banner = "A transfer is in progress. Drop files onto the window to add them to the queue.";
+            }
             return;
         }
         if (cmd.kind == "paste") {
@@ -721,7 +758,7 @@ int main(int argc, char* argv[]) {
         if (fonts.title) ImGui::PopFont();
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("v2.2.1  •  Fast File Transfer");
+        ImGui::TextDisabled("v2.3  •  Fast File Transfer");
 
         float right_controls_w = 345.0f;
         ImGui::SameLine(std::max(300.0f, ImGui::GetWindowContentRegionMax().x - right_controls_w));
