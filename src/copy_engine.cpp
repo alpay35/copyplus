@@ -663,6 +663,10 @@ CopyStats CopyEngine::run_items(const std::vector<size_t>& initial_indices,
                 auto now_emit = std::chrono::steady_clock::now();
                 if (std::chrono::duration<double, std::milli>(now_emit - last_progress_emit).count() >= 60.0) {
                     last_progress_emit = now_emit;
+                    {
+                        std::lock_guard<std::mutex> lock(items_mutex_);
+                        items_[task.item_index].bytes_copied = current_file_written;
+                    }
                     emit_progress(current_file_written, item_size, src_path.filename().string(), "Copying");
                 }
             }

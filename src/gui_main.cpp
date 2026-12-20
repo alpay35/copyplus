@@ -27,7 +27,7 @@
 
 namespace {
 
-constexpr const char* kAppTitle = "CopyPlus 2.3";
+constexpr const char* kAppTitle = "CopyPlus 2.3.1";
 
 std::string format_bytes(uint64_t bytes) {
     const char* units[] = {"B", "KB", "MB", "GB", "TB"};
@@ -270,6 +270,45 @@ void draw_status_pill(copy_commando::ItemStatus st, bool dark) {
     ImGui::PopStyleColor(5);
 }
 
+void draw_led_progress_bar(float fraction, bool is_verifying, bool dark) {
+    fraction = std::clamp(fraction, 0.0f, 1.0f);
+    constexpr int kSegments = 10;
+    constexpr float kSegW = 5.5f;
+    constexpr float kSegH = 13.0f;
+    constexpr float kGap = 2.5f;
+
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    p.y += 2.0f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    float exact_lit = fraction * static_cast<float>(kSegments);
+    int full_lit = static_cast<int>(exact_lit);
+    float pulse = 0.65f + 0.35f * std::sin(static_cast<float>(ImGui::GetTime()) * 6.0f);
+
+    ImVec4 base_col = is_verifying
+                          ? (dark ? ImVec4(0.063f, 0.850f, 0.560f, 1.0f) : ImVec4(0.020f, 0.620f, 0.420f, 1.0f))
+                          : (dark ? ImVec4(0.220f, 0.780f, 1.000f, 1.0f) : ImVec4(0.080f, 0.480f, 0.920f, 1.0f));
+    ImU32 off_col = dark ? IM_COL32(50, 58, 72, 180) : IM_COL32(205, 213, 224, 220);
+
+    for (int i = 0; i < kSegments; ++i) {
+        float x0 = p.x + i * (kSegW + kGap);
+        float x1 = x0 + kSegW;
+        ImU32 col = off_col;
+        if (i < full_lit) {
+            col = ImGui::ColorConvertFloat4ToU32(base_col);
+        } else if (i == full_lit && fraction < 1.0f) {
+            ImVec4 active = ImVec4(base_col.x, base_col.y, base_col.z, pulse);
+            col = ImGui::ColorConvertFloat4ToU32(active);
+        }
+        dl->AddRectFilled(ImVec2(x0, p.y), ImVec2(x1, p.y + kSegH), col, 2.0f);
+    }
+
+    float total_w = kSegments * kSegW + (kSegments - 1) * kGap;
+    ImGui::Dummy(ImVec2(total_w, kSegH + 4.0f));
+    ImGui::SameLine(0.0f, 6.0f);
+    ImGui::TextColored(base_col, "%d%%", static_cast<int>(fraction * 100.0f));
+}
+
 struct AppState {
     std::vector<std::string> sources;
     char dest_buf[2048]{0};
@@ -281,7 +320,9 @@ struct AppState {
     int on_exist_idx{0};    // 0=Overwrite, 1=If Newer, 2=Skip, 3=Rename
     int buffer_idx{1};      // 0=256KB, 1=1MB (default), 2=4MB, 3=8MB, 4=16MB
     bool dark_theme{true};
-    bool show_queue{true};
+    bool compact_mode{false};
+    int saved_win_w{1040};
+    int saved_win_h{760};
     bool ctx_menu_installed{false};
     bool auto_close{false};
     bool should_auto_close{false};
@@ -752,47 +793,233 @@ int main(int argc, char* argv[]) {
 
         bool is_running = app.running.load();
 
-        // === HEADER BAR ===
+        auto toggle_compact_mode = [&]() {
+            if (!app.compact_mode) {
+                glfwGetWindowSize(window, &app.saved_win_w, &app.saved_win_h);
+                app.compact_mode = true;
+                glfwSetWindowSize(window, 640, 215);
+            } else {
+                app.compact_mode = false;
+                glfwSetWindowSize(window, std::max(860, app.saved_win_w), std::max(640, app.saved_win_h));
+            }
+        };
+
+        // Right-click anywhere on window background / header for quick Compact/Expanded & Theme menu
+        if (ImGui::BeginPopupContextWindow("MainWinCtx",
+                                           ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
+            if (ImGui::MenuItem(app.compact_mode ? "Expanded View" : "Compact View")) {
+                toggle_compact_mode();
+            }
+            if (ImGui::MenuItem(app.dark_theme ? "Switch to Light Theme" : "Switch to Dark Theme")) {
+                app.dark_theme = !app.dark_theme;
+                apply_modern_theme(app.dark_theme);
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem(app.ctx_menu_installed ? "Remove OS Right-Click Menu" : "Install OS Right-Click Menu")) {
+                auto res = app.ctx_menu_installed
+                               ? copy_commando::shell::uninstall_context_menu()
+                               : copy_commando::shell::install_context_menu({});
+                app.ctx_menu_installed = copy_commando::shell::is_context_menu_installed();
+                app.toast_banner = res.message;
+            }
+            ImGui::EndPopup();
+        }
+
+        // === HEADER BAR (Double-click anywhere on header to toggle Compact Mode!) ===
+        ImVec2 hdr_start = ImGui::GetCursorScreenPos();
         if (fonts.title) ImGui::PushFont(fonts.title);
         ImGui::Text("CopyPlus");
         if (fonts.title) ImGui::PopFont();
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("v2.3  •  Fast File Transfer");
-
-        float right_controls_w = 345.0f;
-        ImGui::SameLine(std::max(300.0f, ImGui::GetWindowContentRegionMax().x - right_controls_w));
-
-        if (app.ctx_menu_installed) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.063f, 0.725f, 0.506f, 1.0f));
-        }
-        if (ImGui::Button(app.ctx_menu_installed ? "Context Menu: ON" : "+ Context Menu")) {
-            auto res = app.ctx_menu_installed
-                           ? copy_commando::shell::uninstall_context_menu()
-                           : copy_commando::shell::install_context_menu({});
-            app.ctx_menu_installed = copy_commando::shell::is_context_menu_installed();
-            app.toast_banner = res.message;
-        }
-        if (app.ctx_menu_installed) {
-            ImGui::PopStyleColor();
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Install or remove OS right-click menu (Windows Explorer / macOS Finder / Linux)");
+        if (app.compact_mode) {
+            ImGui::TextDisabled("%s  •  Double-click to expand",
+                                app.operation_idx == 1 ? "Move" : "Copy");
+        } else {
+            ImGui::TextDisabled("v2.3.1  •  Fast File Transfer");
         }
 
-        ImGui::SameLine();
-        if (ImGui::Button(app.show_queue ? "Compact" : "Expanded")) {
-            app.show_queue = !app.show_queue;
+        if (!app.compact_mode) {
+            float right_controls_w = 345.0f;
+            ImGui::SameLine(std::max(300.0f, ImGui::GetWindowContentRegionMax().x - right_controls_w));
+
+            if (app.ctx_menu_installed) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.063f, 0.725f, 0.506f, 1.0f));
+            }
+            if (ImGui::Button(app.ctx_menu_installed ? "Context Menu: ON" : "+ Context Menu")) {
+                auto res = app.ctx_menu_installed
+                               ? copy_commando::shell::uninstall_context_menu()
+                               : copy_commando::shell::install_context_menu({});
+                app.ctx_menu_installed = copy_commando::shell::is_context_menu_installed();
+                app.toast_banner = res.message;
+            }
+            if (app.ctx_menu_installed) {
+                ImGui::PopStyleColor();
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Install or remove OS right-click menu (Windows Explorer / macOS Finder / Linux)");
+            }
+
+            ImGui::SameLine();
+            if (ImGui::Button("Compact")) {
+                toggle_compact_mode();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(app.dark_theme ? "Light" : "Dark")) {
+                app.dark_theme = !app.dark_theme;
+                apply_modern_theme(app.dark_theme);
+            }
+        } else {
+            float right_compact_w = 240.0f;
+            ImGui::SameLine(std::max(240.0f, ImGui::GetWindowContentRegionMax().x - right_compact_w));
+            bool can_pause_c = is_running && app.engine != nullptr;
+            bool is_paused_c = can_pause_c && app.engine->is_paused();
+            ImGui::BeginDisabled(!can_pause_c);
+            if (ImGui::SmallButton(is_paused_c ? "Resume" : "Pause")) {
+                if (is_paused_c) app.engine->resume();
+                else app.engine->pause();
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Cancel")) {
+                app.engine->cancel();
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Expand")) {
+                toggle_compact_mode();
+            }
         }
-        ImGui::SameLine();
-        if (ImGui::Button(app.dark_theme ? "Light" : "Dark")) {
-            app.dark_theme = !app.dark_theme;
-            apply_modern_theme(app.dark_theme);
+
+        // Detect double-click on header bar strip (outside buttons)
+        ImVec2 hdr_end = ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowSize().x,
+                                hdr_start.y + ImGui::GetFrameHeight() + 6.0f);
+        if (!ImGui::IsAnyItemHovered() &&
+            ImGui::IsMouseHoveringRect(hdr_start, hdr_end) &&
+            ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            toggle_compact_mode();
         }
 
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
+
+        // Snapshot shared progress/stats once per frame
+        bool has_failed = false;
+        copy_commando::ProgressSnapshot prog;
+        copy_commando::CopyStats st;
+        std::string banner;
+        std::string err_msg;
+        {
+            std::lock_guard<std::mutex> lock(app.ui_mutex);
+            prog = app.progress;
+            st = app.last_stats;
+            banner = app.status_banner;
+            err_msg = app.error_banner;
+            for (const auto& it : app.cached_items) {
+                if (it.status == copy_commando::ItemStatus::Failed ||
+                    it.status == copy_commando::ItemStatus::HashMismatch ||
+                    it.status == copy_commando::ItemStatus::Canceled) {
+                    has_failed = true;
+                    break;
+                }
+            }
+        }
+
+        bool can_pause = is_running && app.engine != nullptr;
+        bool is_paused = can_pause && app.engine->is_paused();
+
+        // === COMPACT MINI VIEW (Essential info only) ===
+        if (app.compact_mode) {
+            float file_frac = (prog.current_file_size > 0)
+                                  ? static_cast<float>(prog.current_file_bytes) / static_cast<float>(prog.current_file_size)
+                                  : (is_running ? 0.0f : (app.has_run.load() ? 1.0f : 0.0f));
+            float total_frac = (prog.total_bytes > 0)
+                                   ? static_cast<float>(prog.bytes_written) / static_cast<float>(prog.total_bytes)
+                                   : (is_running ? 0.0f : (app.has_run.load() ? 1.0f : 0.0f));
+            file_frac = std::clamp(file_frac, 0.0f, 1.0f);
+            total_frac = std::clamp(total_frac, 0.0f, 1.0f);
+
+            std::string active_label = (!prog.current_file.empty() && is_running)
+                                           ? (prog.phase + ": " + prog.current_file)
+                                           : banner;
+            if (active_label.size() > 54) {
+                active_label = active_label.substr(0, 51) + "...";
+            }
+
+            ImGui::TextUnformatted(active_label.c_str());
+            if (is_running) {
+                ImGui::SameLine(std::max(280.0f, ImGui::GetContentRegionAvail().x - 110.0f));
+                draw_led_progress_bar(file_frac, prog.phase == "Verifying", app.dark_theme);
+            }
+
+            char file_overlay[128];
+            if (prog.current_file_size > 0 && is_running) {
+                std::snprintf(file_overlay, sizeof(file_overlay), "%.1f%%  (%s / %s)",
+                              file_frac * 100.0f,
+                              format_bytes(prog.current_file_bytes).c_str(),
+                              format_bytes(prog.current_file_size).c_str());
+            } else {
+                std::snprintf(file_overlay, sizeof(file_overlay), "%.1f%%", file_frac * 100.0f);
+            }
+
+            char total_overlay[256];
+            std::snprintf(total_overlay, sizeof(total_overlay), "Total: %.1f%%  (%s / %s)  •  %llu / %llu files",
+                          total_frac * 100.0f,
+                          format_bytes(prog.bytes_written).c_str(),
+                          format_bytes(prog.total_bytes).c_str(),
+                          static_cast<unsigned long long>(prog.files_done),
+                          static_cast<unsigned long long>(prog.total_files));
+
+            ImGui::ProgressBar(file_frac, ImVec2(-1.0f, 22.0f), file_overlay);
+            ImGui::ProgressBar(total_frac, ImVec2(-1.0f, 24.0f), total_overlay);
+
+            double elapsed = 0.0;
+            if (app.has_run.load()) {
+                if (is_running) {
+                    elapsed = is_paused
+                                  ? app.frozen_elapsed_sec
+                                  : std::max(0.0, std::chrono::duration<double>(now - app.run_start).count() - app.paused_total_sec);
+                } else {
+                    elapsed = (st.copy_ms + st.verify_ms) / 1000.0;
+                }
+            }
+            double avg_mbps = (elapsed > 0.05 && prog.bytes_written > 0)
+                                  ? (static_cast<double>(prog.bytes_written) / (1024.0 * 1024.0)) / elapsed
+                                  : 0.0;
+            double display_mbps = is_running ? (is_paused ? 0.0 : app.current_mbps) : avg_mbps;
+            double eta_rate = (app.current_mbps > 0.1) ? app.current_mbps : avg_mbps;
+            double eta = (is_running && !is_paused && eta_rate > 0.01 && prog.total_bytes > prog.bytes_written)
+                             ? (static_cast<double>(prog.total_bytes - prog.bytes_written) / (1024.0 * 1024.0)) / eta_rate
+                             : 0.0;
+
+            ImGui::Spacing();
+            if (fonts.bold) ImGui::PushFont(fonts.bold);
+            if (is_paused) {
+                ImGui::Text("PAUSED   •   Elapsed: %s   •   %s",
+                            format_duration(elapsed).c_str(),
+                            st.used_async ? "Async" : "Sync");
+            } else {
+                ImGui::Text("Speed: %.1f MB/s   •   Elapsed: %s   •   ETA: %s   •   %s",
+                            display_mbps,
+                            format_duration(elapsed).c_str(),
+                            is_running ? format_duration(eta).c_str() : "00:00",
+                            st.used_async ? "Async" : "Sync");
+            }
+            if (fonts.bold) ImGui::PopFont();
+            ImGui::TextDisabled("Dest: %s", app.dest_buf[0] ? app.dest_buf : "-");
+
+            ImGui::End();
+            ImGui::Render();
+            int display_w = 0, display_h = 0;
+            glfwGetFramebufferSize(window, &display_w, &display_h);
+            glViewport(0, 0, display_w, display_h);
+            if (app.dark_theme) glClearColor(0.055f, 0.067f, 0.090f, 1.0f);
+            else glClearColor(0.957f, 0.965f, 0.976f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            glfwSwapBuffers(window);
+            continue;
+        }
 
         // === SOURCE & DESTINATION CARD ===
         ImGui::BeginDisabled(is_running);
@@ -981,8 +1208,6 @@ int main(int argc, char* argv[]) {
         ImGui::EndDisabled();
 
         ImGui::SameLine();
-        bool can_pause = is_running && app.engine != nullptr;
-        bool is_paused = can_pause && app.engine->is_paused();
         ImGui::BeginDisabled(!can_pause);
         if (ImGui::Button(is_paused ? "Resume" : "Pause", ImVec2(92.0f, 34.0f))) {
             if (is_paused) app.engine->resume();
@@ -993,27 +1218,6 @@ int main(int argc, char* argv[]) {
             app.engine->cancel();
         }
         ImGui::EndDisabled();
-
-        bool has_failed = false;
-        copy_commando::ProgressSnapshot prog;
-        copy_commando::CopyStats st;
-        std::string banner;
-        std::string err_msg;
-        {
-            std::lock_guard<std::mutex> lock(app.ui_mutex);
-            prog = app.progress;
-            st = app.last_stats;
-            banner = app.status_banner;
-            err_msg = app.error_banner;
-            for (const auto& it : app.cached_items) {
-                if (it.status == copy_commando::ItemStatus::Failed ||
-                    it.status == copy_commando::ItemStatus::HashMismatch ||
-                    it.status == copy_commando::ItemStatus::Canceled) {
-                    has_failed = true;
-                    break;
-                }
-            }
-        }
 
         ImGui::SameLine();
         ImGui::BeginDisabled(is_running || !has_failed);
@@ -1155,7 +1359,7 @@ int main(int argc, char* argv[]) {
         ImGui::EndChild();
 
         // === EXPANDED FILE QUEUE TABLE ===
-        if (app.show_queue) {
+        {
             ImGui::Spacing();
             const char* filter_labels[] = {"All", "Active", "Done", "Failed", "Skipped"};
             for (int f = 0; f < 5; ++f) {
@@ -1192,7 +1396,7 @@ int main(int argc, char* argv[]) {
                 ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 40.0f);
                 ImGui::TableSetupColumn("File / Folder", ImGuiTableColumnFlags_WidthStretch, 2.2f);
                 ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 90.0f);
-                ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 92.0f);
+                ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 126.0f);
                 ImGui::TableSetupColumn("Hash", ImGuiTableColumnFlags_WidthStretch, 1.1f);
                 ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch, 1.2f);
                 ImGui::TableHeadersRow();
@@ -1262,7 +1466,17 @@ int main(int argc, char* argv[]) {
                     ImGui::TextUnformatted(it.is_directory ? "-" : format_bytes(it.size).c_str());
 
                     ImGui::TableSetColumnIndex(3);
-                    draw_status_pill(it.status, app.dark_theme);
+                    if (it.status == copy_commando::ItemStatus::Copying ||
+                        it.status == copy_commando::ItemStatus::Verifying) {
+                        float item_frac = (it.size > 0)
+                                              ? static_cast<float>(it.bytes_copied) / static_cast<float>(it.size)
+                                              : 0.5f;
+                        draw_led_progress_bar(item_frac,
+                                              it.status == copy_commando::ItemStatus::Verifying,
+                                              app.dark_theme);
+                    } else {
+                        draw_status_pill(it.status, app.dark_theme);
+                    }
 
                     ImGui::TableSetColumnIndex(4);
                     const std::string& h = !it.dest_hash.empty() ? it.dest_hash : it.source_hash;
