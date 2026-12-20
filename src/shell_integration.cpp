@@ -11,11 +11,15 @@
 #include <windows.h>
 #include <shellapi.h>
 #elif defined(__APPLE__)
+#include <fcntl.h>
 #include <mach-o/dyld.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #else
+#include <fcntl.h>
 #include <limits.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -46,6 +50,20 @@ fs::path staged_file_path() {
 fs::path recent_destinations_path() {
     return get_home_dir() / ".copyplus-destinations.txt";
 }
+
+fs::path instance_lock_path() {
+    return get_home_dir() / ".copyplus-instance.lock";
+}
+
+fs::path instance_inbox_path() {
+    return get_home_dir() / ".copyplus-inbox.txt";
+}
+
+#ifdef _WIN32
+HANDLE g_instance_mutex = nullptr;
+#else
+int g_instance_lock_fd = -1;
+#endif
 
 std::string shell_quote_posix(const std::string& s) {
     std::string out = "'";
@@ -599,6 +617,99 @@ std::vector<std::string> record_recent_destination(const std::string& dest, size
 void clear_recent_destinations() {
     std::error_code ec;
     fs::remove(recent_destinations_path(), ec);
+}
+
+bool acquire_single_instance_lock() {
+#ifdef _WIN32
+    g_instance_mutex = CreateMutexW(nullptr, FALSE, L"Local\\CopyPlusSingleInstanceMutex_v2");
+    if (!g_instance_mutex) {
+        return true; // Fallback: allow launch if mutex creation fails
+    }
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(g_instance_mutex);
+        g_instance_mutex = nullptr;
+        return false;
+    }
+    return true;
+#else
+    fs::path lp = instance_lock_path();
+    g_instance_lock_fd = ::open(lp.c_str(), O_CREAT | O_RDWR, 0600);
+    if (g_instance_lock_fd < 0) {
+        return true;
+    }
+    if (::flock(g_instance_lock_fd, LOCK_EX | LOCK_NB) != 0) {
+        ::close(g_instance_lock_fd);
+        g_instance_lock_fd = -1;
+        return false;
+    }
+    return true;
+#endif
+}
+
+void release_single_instance_lock() {
+#ifdef _WIN32
+    if (g_instance_mutex) {
+        CloseHandle(g_instance_mutex);
+        g_instance_mutex = nullptr;
+    }
+#else
+    if (g_instance_lock_fd >= 0) {
+        ::flock(g_instance_lock_fd, LOCK_UN);
+        ::close(g_instance_lock_fd);
+        g_instance_lock_fd = -1;
+    }
+#endif
+}
+
+bool send_command_to_running_instance(const InstanceCommand& cmd) {
+    std::ofstream out(instance_inbox_path(), std::ios::app);
+    if (!out) return false;
+    out << "BEGIN " << cmd.kind << "\n";
+    for (const auto& p : cmd.paths) {
+        out << "PATH " << p << "\n";
+    }
+    out << "END\n";
+    out.flush();
+    return true;
+}
+
+std::vector<InstanceCommand> poll_instance_commands() {
+    std::vector<InstanceCommand> commands;
+    fs::path inbox = instance_inbox_path();
+    std::error_code ec;
+    if (!fs::exists(inbox, ec) || fs::file_size(inbox, ec) == 0) {
+        return commands;
+    }
+
+    // Atomically move inbox aside before reading so concurrent writers aren't lost
+    fs::path processing = get_home_dir() / ".copyplus-inbox-read.txt";
+    fs::rename(inbox, processing, ec);
+    if (ec) {
+        return commands;
+    }
+
+    std::ifstream in(processing);
+    std::string line;
+    InstanceCommand current;
+    bool in_block = false;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) {
+            line.pop_back();
+        }
+        if (line.rfind("BEGIN ", 0) == 0) {
+            current = InstanceCommand{};
+            current.kind = line.substr(6);
+            in_block = true;
+        } else if (in_block && line.rfind("PATH ", 0) == 0) {
+            current.paths.push_back(line.substr(5));
+        } else if (in_block && line == "END") {
+            commands.push_back(std::move(current));
+            in_block = false;
+        }
+    }
+    in.close();
+    fs::remove(processing, ec);
+    return commands;
 }
 
 } // namespace shell

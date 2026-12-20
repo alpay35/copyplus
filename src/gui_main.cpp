@@ -27,7 +27,7 @@
 
 namespace {
 
-constexpr const char* kAppTitle = "CopyPlus 2.2";
+constexpr const char* kAppTitle = "CopyPlus 2.2.1";
 
 std::string format_bytes(uint64_t bytes) {
     const char* units[] = {"B", "KB", "MB", "GB", "TB"};
@@ -283,6 +283,8 @@ struct AppState {
     bool dark_theme{true};
     bool show_queue{true};
     bool ctx_menu_installed{false};
+    bool auto_close{false};
+    bool should_auto_close{false};
 
     int filter_idx{0};
     char search_buf[256]{0};
@@ -301,6 +303,10 @@ struct AppState {
 
     std::chrono::steady_clock::time_point run_start;
     std::chrono::steady_clock::time_point last_sample_time;
+    std::chrono::steady_clock::time_point pause_start;
+    bool was_paused{false};
+    double paused_total_sec{0.0};
+    double frozen_elapsed_sec{0.0};
     std::deque<std::pair<std::chrono::steady_clock::time_point, uint64_t>> speed_window;
     double current_mbps{0.0};
     std::array<float, 120> speed_history{};
@@ -368,10 +374,14 @@ struct AppState {
 
         error_banner.clear();
         toast_banner.clear();
+        should_auto_close = false;
         speed_history.fill(0.0f);
         speed_history_offset = 0;
         speed_window.clear();
         current_mbps = 0.0;
+        was_paused = false;
+        paused_total_sec = 0.0;
+        frozen_elapsed_sec = 0.0;
         run_start = std::chrono::steady_clock::now();
         last_sample_time = run_start;
         speed_window.emplace_back(run_start, 0);
@@ -420,6 +430,9 @@ struct AppState {
                         status_banner = "Completed with " + std::to_string(stats.failed_files) + " error(s).";
                     } else {
                         status_banner = "Transfer completed successfully!";
+                        if (auto_close) {
+                            should_auto_close = true;
+                        }
                     }
                 }
             } catch (const std::exception& ex) {
@@ -465,8 +478,31 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    // Parse launch command before initializing GLFW so a secondary launch hands off
+    // to the already-running instance and exits immediately (zero duplicate Dock/Taskbar icons!)
+    copy_commando::shell::InstanceCommand launch_cmd;
+    launch_cmd.kind = "open";
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--action" && i + 1 < argc) {
+            std::string act = argv[++i];
+            launch_cmd.kind = (act == "move") ? "move" : "copy";
+        } else if (a == "--paste" && i + 1 < argc) {
+            launch_cmd.kind = "paste";
+            launch_cmd.paths.push_back(argv[++i]);
+        } else if (!a.empty() && a[0] != '-') {
+            launch_cmd.paths.push_back(a);
+        }
+    }
+
+    if (!copy_commando::shell::acquire_single_instance_lock()) {
+        copy_commando::shell::send_command_to_running_instance(launch_cmd);
+        return 0;
+    }
+
     glfwSetErrorCallback(glfw_error_callback);
     if (!glfwInit()) {
+        copy_commando::shell::release_single_instance_lock();
         return 1;
     }
 
@@ -513,97 +549,145 @@ int main(int argc, char* argv[]) {
     app.recent_destinations = copy_commando::shell::load_recent_destinations();
     apply_modern_theme(app.dark_theme);
 
-    // Parse OS context-menu launch arguments:
-    //   --action copy <paths...>   (opens GUI with sources prefilled + stages for Paste Here)
-    //   --action move <paths...>   (opens GUI with Move selected + stages for Paste Here)
-    //   --paste <dest_folder>      (loads staged sources and fills destination)
-    bool paste_mode = false;
-    bool action_mode = false;
-    std::vector<std::string> raw_paths;
-    for (int i = 1; i < argc; ++i) {
-        std::string a = argv[i];
-        if (a == "--action" && i + 1 < argc) {
-            std::string act = argv[++i];
-            app.operation_idx = (act == "move") ? 1 : 0;
-            action_mode = true;
-        } else if (a == "--paste" && i + 1 < argc) {
-            std::string dst = argv[++i];
-            std::strncpy(app.dest_buf, dst.c_str(), sizeof(app.dest_buf) - 1);
-            paste_mode = true;
-        } else if (!a.empty() && a[0] != '-') {
-            raw_paths.push_back(a);
+    auto apply_command = [&](const copy_commando::shell::InstanceCommand& cmd, bool is_incoming) {
+        if (app.running.load()) {
+            app.toast_banner = "A transfer is currently in progress. Wait or cancel before starting another.";
+            return;
         }
-    }
-
-    if (paste_mode) {
-        auto staged = copy_commando::shell::load_staged_transfer();
-        app.operation_idx = staged.is_move ? 1 : 0;
-        for (const auto& s : staged.sources) {
-            app.add_source_unique(s);
-        }
-        if (!staged.sources.empty()) {
-            app.toast_banner = "Loaded " + std::to_string(staged.sources.size()) +
-                               " staged item(s) for " + (staged.is_move ? "Move" : "Copy") +
-                               ". Click Start to begin.";
-        }
-    } else if (action_mode) {
-        for (const auto& p : raw_paths) {
-            app.add_source_unique(p);
-        }
-        if (!app.sources.empty()) {
-            copy_commando::shell::save_staged_transfer({app.operation_idx == 1, app.sources});
-            app.toast_banner = "Staged " + std::to_string(app.sources.size()) +
-                               " item(s). Pick a destination here, or right-click any folder -> Paste with CopyPlus.";
-        }
-    } else if (!raw_paths.empty()) {
-        for (size_t i = 0; i < raw_paths.size(); ++i) {
-            if (i + 1 == raw_paths.size() && raw_paths.size() >= 2) {
-                std::strncpy(app.dest_buf, raw_paths[i].c_str(), sizeof(app.dest_buf) - 1);
-            } else {
-                app.add_source_unique(raw_paths[i]);
+        if (cmd.kind == "paste") {
+            if (!cmd.paths.empty()) {
+                std::strncpy(app.dest_buf, cmd.paths.front().c_str(), sizeof(app.dest_buf) - 1);
+                app.dest_buf[sizeof(app.dest_buf) - 1] = '\0';
+            }
+            auto staged = copy_commando::shell::load_staged_transfer();
+            app.operation_idx = staged.is_move ? 1 : 0;
+            app.sources.clear();
+            for (const auto& s : staged.sources) {
+                app.add_source_unique(s);
+            }
+            if (!staged.sources.empty()) {
+                app.toast_banner = "Loaded " + std::to_string(staged.sources.size()) +
+                                   " staged item(s) for " + (staged.is_move ? "Move" : "Copy") +
+                                   ". Click Start to begin.";
+            }
+        } else if (cmd.kind == "copy" || cmd.kind == "move") {
+            app.operation_idx = (cmd.kind == "move") ? 1 : 0;
+            if (is_incoming && app.has_run.load()) {
+                app.sources.clear();
+            }
+            for (const auto& p : cmd.paths) {
+                app.add_source_unique(p);
+            }
+            if (!app.sources.empty()) {
+                copy_commando::shell::save_staged_transfer({app.operation_idx == 1, app.sources});
+                app.toast_banner = "Staged " + std::to_string(app.sources.size()) +
+                                   " item(s). Pick a destination here, or right-click any folder -> Paste with CopyPlus.";
+            }
+        } else if (!cmd.paths.empty()) {
+            if (is_incoming && app.has_run.load()) {
+                app.sources.clear();
+            }
+            for (size_t i = 0; i < cmd.paths.size(); ++i) {
+                if (i + 1 == cmd.paths.size() && cmd.paths.size() >= 2) {
+                    std::strncpy(app.dest_buf, cmd.paths[i].c_str(), sizeof(app.dest_buf) - 1);
+                    app.dest_buf[sizeof(app.dest_buf) - 1] = '\0';
+                } else {
+                    app.add_source_unique(cmd.paths[i]);
+                }
             }
         }
-    }
+        // Auto-select most recent destination if Destination is still empty
+        if (app.dest_buf[0] == '\0' && !app.recent_destinations.empty()) {
+            std::strncpy(app.dest_buf, app.recent_destinations.front().c_str(), sizeof(app.dest_buf) - 1);
+            app.dest_buf[sizeof(app.dest_buf) - 1] = '\0';
+        }
+    };
+
+    apply_command(launch_cmd, false);
 
     glfwSetDropCallback(window, drop_callback);
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
 
+    auto last_inbox_poll = std::chrono::steady_clock::now();
+
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
 
         auto now = std::chrono::steady_clock::now();
+
+        // Check if auto-close was requested upon clean completion
+        if (app.should_auto_close && !app.running.load()) {
+            glfwSetWindowShouldClose(window, GLFW_TRUE);
+        }
+
+        // Poll single-instance inbox every 150ms for new right-click commands
+        if (std::chrono::duration<double, std::milli>(now - last_inbox_poll).count() >= 150.0) {
+            last_inbox_poll = now;
+            auto incoming = copy_commando::shell::poll_instance_commands();
+            if (!incoming.empty()) {
+                for (const auto& cmd : incoming) {
+                    apply_command(cmd, true);
+                }
+                glfwRestoreWindow(window);
+                glfwShowWindow(window);
+                glfwFocusWindow(window);
+                glfwRequestWindowAttention(window);
+            }
+        }
+
         if (app.running.load()) {
-            double dt = std::chrono::duration<double>(now - app.last_sample_time).count();
-            if (dt >= 0.25) {
-                uint64_t cur_bytes = 0;
-                {
-                    std::lock_guard<std::mutex> lock(app.ui_mutex);
-                    cur_bytes = app.progress.bytes_written;
+            bool currently_paused = app.engine && app.engine->is_paused();
+            if (currently_paused) {
+                if (!app.was_paused) {
+                    app.was_paused = true;
+                    app.pause_start = now;
+                    app.frozen_elapsed_sec =
+                        std::max(0.0, std::chrono::duration<double>(now - app.run_start).count() - app.paused_total_sec);
                 }
-                app.speed_window.emplace_back(now, cur_bytes);
-                // Keep a 2.5-second sliding window so USB/HDD cache flushes don't spike to 0 MB/s
-                while (app.speed_window.size() > 2 &&
-                       std::chrono::duration<double>(now - app.speed_window.front().first).count() > 2.5) {
-                    app.speed_window.pop_front();
+            } else {
+                if (app.was_paused) {
+                    app.paused_total_sec += std::chrono::duration<double>(now - app.pause_start).count();
+                    app.was_paused = false;
+                    uint64_t cur_bytes = 0;
+                    {
+                        std::lock_guard<std::mutex> lock(app.ui_mutex);
+                        cur_bytes = app.progress.bytes_written;
+                    }
+                    app.speed_window.clear();
+                    app.speed_window.emplace_back(now, cur_bytes);
+                    app.last_sample_time = now;
                 }
-                double win_dt = std::chrono::duration<double>(now - app.speed_window.front().first).count();
-                uint64_t win_bytes = (cur_bytes >= app.speed_window.front().second)
-                                         ? (cur_bytes - app.speed_window.front().second)
-                                         : 0;
-                double win_mbps = (win_dt > 0.05)
-                                      ? (static_cast<double>(win_bytes) / (1024.0 * 1024.0)) / win_dt
-                                      : 0.0;
-                // Smooth with EMA for clean real-time graph
-                if (app.current_mbps <= 0.001) {
-                    app.current_mbps = win_mbps;
-                } else {
-                    app.current_mbps = 0.65 * app.current_mbps + 0.35 * win_mbps;
+
+                double dt = std::chrono::duration<double>(now - app.last_sample_time).count();
+                if (dt >= 0.25) {
+                    uint64_t cur_bytes = 0;
+                    {
+                        std::lock_guard<std::mutex> lock(app.ui_mutex);
+                        cur_bytes = app.progress.bytes_written;
+                    }
+                    app.speed_window.emplace_back(now, cur_bytes);
+                    while (app.speed_window.size() > 2 &&
+                           std::chrono::duration<double>(now - app.speed_window.front().first).count() > 2.5) {
+                        app.speed_window.pop_front();
+                    }
+                    double win_dt = std::chrono::duration<double>(now - app.speed_window.front().first).count();
+                    uint64_t win_bytes = (cur_bytes >= app.speed_window.front().second)
+                                             ? (cur_bytes - app.speed_window.front().second)
+                                             : 0;
+                    double win_mbps = (win_dt > 0.05)
+                                          ? (static_cast<double>(win_bytes) / (1024.0 * 1024.0)) / win_dt
+                                          : 0.0;
+                    if (app.current_mbps <= 0.001) {
+                        app.current_mbps = win_mbps;
+                    } else {
+                        app.current_mbps = 0.65 * app.current_mbps + 0.35 * win_mbps;
+                    }
+                    app.last_sample_time = now;
+                    app.speed_history[app.speed_history_offset] = static_cast<float>(app.current_mbps);
+                    app.speed_history_offset = (app.speed_history_offset + 1) % app.speed_history.size();
                 }
-                app.last_sample_time = now;
-                app.speed_history[app.speed_history_offset] = static_cast<float>(app.current_mbps);
-                app.speed_history_offset = (app.speed_history_offset + 1) % app.speed_history.size();
             }
 
             double items_dt = std::chrono::duration<double>(now - app.last_items_refresh).count();
@@ -637,7 +721,7 @@ int main(int argc, char* argv[]) {
         if (fonts.title) ImGui::PopFont();
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("v2.2  •  Fast File Transfer");
+        ImGui::TextDisabled("v2.2.1  •  Fast File Transfer");
 
         float right_controls_w = 345.0f;
         ImGui::SameLine(std::max(300.0f, ImGui::GetWindowContentRegionMax().x - right_controls_w));
@@ -916,6 +1000,13 @@ int main(int argc, char* argv[]) {
         }
         ImGui::EndDisabled();
 
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::Checkbox("Auto-close", &app.auto_close);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Automatically close CopyPlus when transfer finishes without errors");
+        }
+
         if (!err_msg.empty()) {
             ImGui::TextColored(ImVec4(0.957f, 0.247f, 0.369f, 1.0f), "Error: %s", err_msg.c_str());
         } else if (!app.toast_banner.empty()) {
@@ -967,26 +1058,38 @@ int main(int argc, char* argv[]) {
         ImGui::ProgressBar(file_frac, ImVec2(left_w, 24.0f), file_overlay);
         ImGui::ProgressBar(total_frac, ImVec2(left_w, 26.0f), total_overlay);
 
-        double elapsed = app.has_run.load()
-                             ? (is_running ? std::chrono::duration<double>(now - app.run_start).count()
-                                           : (st.copy_ms + st.verify_ms) / 1000.0)
-                             : 0.0;
+        double elapsed = 0.0;
+        if (app.has_run.load()) {
+            if (is_running) {
+                elapsed = is_paused
+                              ? app.frozen_elapsed_sec
+                              : std::max(0.0, std::chrono::duration<double>(now - app.run_start).count() - app.paused_total_sec);
+            } else {
+                elapsed = (st.copy_ms + st.verify_ms) / 1000.0;
+            }
+        }
         double avg_mbps = (elapsed > 0.05 && prog.bytes_written > 0)
                               ? (static_cast<double>(prog.bytes_written) / (1024.0 * 1024.0)) / elapsed
                               : 0.0;
-        double display_mbps = is_running ? app.current_mbps : avg_mbps;
+        double display_mbps = is_running ? (is_paused ? 0.0 : app.current_mbps) : avg_mbps;
         double eta_rate = (app.current_mbps > 0.1) ? app.current_mbps : avg_mbps;
-        double eta = (is_running && eta_rate > 0.01 && prog.total_bytes > prog.bytes_written)
+        double eta = (is_running && !is_paused && eta_rate > 0.01 && prog.total_bytes > prog.bytes_written)
                          ? (static_cast<double>(prog.total_bytes - prog.bytes_written) / (1024.0 * 1024.0)) / eta_rate
                          : 0.0;
 
         ImGui::Spacing();
         if (fonts.bold) ImGui::PushFont(fonts.bold);
-        ImGui::Text("Speed: %.1f MB/s   •   Elapsed: %s   •   ETA: %s   •   %s",
-                    display_mbps,
-                    format_duration(elapsed).c_str(),
-                    is_running ? format_duration(eta).c_str() : "00:00",
-                    st.used_async ? "Async" : "Sync");
+        if (is_paused) {
+            ImGui::Text("PAUSED   •   Elapsed: %s   •   %s",
+                        format_duration(elapsed).c_str(),
+                        st.used_async ? "Async" : "Sync");
+        } else {
+            ImGui::Text("Speed: %.1f MB/s   •   Elapsed: %s   •   ETA: %s   •   %s",
+                        display_mbps,
+                        format_duration(elapsed).c_str(),
+                        is_running ? format_duration(eta).c_str() : "00:00",
+                        st.used_async ? "Async" : "Sync");
+        }
         if (fonts.bold) ImGui::PopFont();
         ImGui::TextDisabled("Copied: %llu   •   Verified: %llu   •   Skipped: %llu   •   Failed: %llu",
                             static_cast<unsigned long long>(st.copied_files),
@@ -1169,5 +1272,6 @@ int main(int argc, char* argv[]) {
     glfwDestroyWindow(window);
     NFD_Quit();
     glfwTerminate();
+    copy_commando::shell::release_single_instance_lock();
     return 0;
 }

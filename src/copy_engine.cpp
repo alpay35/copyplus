@@ -83,13 +83,22 @@ CopyEngine::CopyEngine(CopyOptions options) : options_(std::move(options)) {
 }
 
 void CopyEngine::pause() {
-    paused_.store(true);
+    std::lock_guard<std::mutex> lock(pause_mutex_);
+    if (!paused_.load()) {
+        paused_.store(true);
+        pause_started_at_ = std::chrono::steady_clock::now();
+    }
 }
 
 void CopyEngine::resume() {
     {
         std::lock_guard<std::mutex> lock(pause_mutex_);
-        paused_.store(false);
+        if (paused_.load()) {
+            auto now = std::chrono::steady_clock::now();
+            paused_accumulated_ms_ +=
+                std::chrono::duration<double, std::milli>(now - pause_started_at_).count();
+            paused_.store(false);
+        }
     }
     pause_cv_.notify_all();
 }
@@ -97,8 +106,13 @@ void CopyEngine::resume() {
 void CopyEngine::cancel() {
     {
         std::lock_guard<std::mutex> lock(pause_mutex_);
+        if (paused_.load()) {
+            auto now = std::chrono::steady_clock::now();
+            paused_accumulated_ms_ +=
+                std::chrono::duration<double, std::milli>(now - pause_started_at_).count();
+            paused_.store(false);
+        }
         canceled_.store(true);
-        paused_.store(false);
     }
     pause_cv_.notify_all();
 }
@@ -396,6 +410,10 @@ CopyStats CopyEngine::retry_failed(const ProgressCallback& progress_cb) {
 
 CopyStats CopyEngine::run_items(const std::vector<size_t>& indices,
                                 const ProgressCallback& progress_cb) {
+    {
+        std::lock_guard<std::mutex> lock(pause_mutex_);
+        paused_accumulated_ms_ = 0.0;
+    }
     auto t0 = std::chrono::steady_clock::now();
 
     std::atomic<uint64_t> bytes_read{0};
@@ -716,7 +734,13 @@ CopyStats CopyEngine::run_items(const std::vector<size_t>& indices,
     }
 
     auto t1 = std::chrono::steady_clock::now();
-    stats_.copy_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    double raw_copy_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    double paused_ms = 0.0;
+    {
+        std::lock_guard<std::mutex> lock(pause_mutex_);
+        paused_ms = paused_accumulated_ms_;
+    }
+    stats_.copy_ms = std::max(0.0, raw_copy_ms - paused_ms);
     stats_.bytes_read = bytes_read.load();
     stats_.bytes_written = bytes_written.load();
 

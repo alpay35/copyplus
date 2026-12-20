@@ -172,6 +172,8 @@ private:
     std::atomic<bool> canceled_{false};
     std::mutex pause_mutex_;
     std::condition_variable pause_cv_;
+    std::chrono::steady_clock::time_point pause_started_at_;
+    double paused_accumulated_ms_{0.0};
 };
 
 } // namespace copy_commando

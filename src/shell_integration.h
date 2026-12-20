@@ -44,5 +44,21 @@ std::vector<std::string> load_recent_destinations();
 std::vector<std::string> record_recent_destination(const std::string& dest, size_t max_entries = 20);
 void clear_recent_destinations();
 
+// Cross-platform single-instance coordination (prevents duplicate Dock/Taskbar icons)
+struct InstanceCommand {
+    std::string kind; // "copy", "move", "paste", "open"
+    std::vector<std::string> paths;
+};
+
+// Attempts to become the primary GUI instance. Returns false if another instance is already running.
+bool acquire_single_instance_lock();
+void release_single_instance_lock();
+
+// Sends launch arguments to the already-running primary instance.
+bool send_command_to_running_instance(const InstanceCommand& cmd);
+
+// Polls and consumes any pending commands sent by secondary launches.
+std::vector<InstanceCommand> poll_instance_commands();
+
 } // namespace shell
 } // namespace copy_commando
